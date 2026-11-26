@@ -272,6 +272,7 @@ def _download_and_install_locked(progress, log, cancelled) -> bool:
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".tar.gz")
     done = 0
     digest = hashlib.sha256()
+    download_failed = False
     try:
         while True:
             if cancelled():
@@ -284,9 +285,17 @@ def _download_and_install_locked(progress, log, cancelled) -> bool:
             digest.update(chunk)
             done += len(chunk)
             progress(done / total if total else None, done, total)
+    except Exception:
+        # Indirme sirasinda bir ag hatasi (bkz. asagidaki "finally") bu
+        # gecici dosyayi (delete=False ile olusturuldu) temizlemeden
+        # birakiyordu - her basarisiz (iptal DEGIL, GERCEK bir hata ile
+        # kesilen) guncelleme denemesi /tmp'de kalici, yuzlerce MB'lik
+        # bir .tar.gz dosyasi biriktiriyordu.
+        download_failed = True
+        raise
     finally:
         tmp.close()
-        if cancelled():
+        if cancelled() or download_failed:
             os.unlink(tmp.name)
 
     if cancelled():

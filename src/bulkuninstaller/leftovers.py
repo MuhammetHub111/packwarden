@@ -392,12 +392,23 @@ def _find_wine_registry_leftovers(packages: list[Package]) -> list[Leftover]:
 
 def find_package_leftovers(
     packages: list[Package],
+    _dir_cache: dict[str, list[str] | None] | None = None,
 ) -> list[tuple[str, list[Leftover]]]:
     """Verilen paketlere ait kalıntıları kategorilere ayırarak bulur.
 
     Dönen liste: (kategori anahtarı, kalıntılar) çiftleri; kategoriler
     i18n sözlüğünden çevrilir, kalıntılar boyuta göre sıralıdır.
-    """
+
+    _dir_cache: yalnızca TEK bir tarama oturumu içinde, bu fonksiyon
+    PAKET BAŞINA tek tek (ör. unused.py'nin last_used_map()'i) ÇOK kez
+    çağrıldığında kullanılmak üzere - LEFTOVER_CATEGORIES'teki birkaç
+    sabit dizinin (~/.config, ~/.cache, ...) listesi her paket için
+    AYNI olduğu hâlde her çağrıda yeniden os.listdir() ediliyordu
+    (canlı kod incelemesiyle doğrulanan performans sorunu - paket
+    sayısı kadar gereksiz, tekrarlı disk okuması). Çağıran taraf aynı
+    sözlüğü paylaşıp tekrar kullanırsa bu listelemeler bir kez yapılır.
+    Varsayılan None - tek seferlik/çoğu çağrıda davranış tamamen aynı
+    kalır, hiçbir mevcut çağıran etkilenmez."""
     names = set()
     flatpak_ids = set()
     snap_ids = set()
@@ -437,9 +448,16 @@ def find_package_leftovers(
     result: list[tuple[str, list[Leftover]]] = []
     for base, category in LEFTOVER_CATEGORIES:
         base_dir = os.path.expanduser(base)
-        try:
-            entries = os.listdir(base_dir)
-        except OSError:
+        if _dir_cache is not None and base_dir in _dir_cache:
+            entries = _dir_cache[base_dir]
+        else:
+            try:
+                entries = os.listdir(base_dir)
+            except OSError:
+                entries = None
+            if _dir_cache is not None:
+                _dir_cache[base_dir] = entries
+        if entries is None:
             continue
         items = []
         for entry in entries:

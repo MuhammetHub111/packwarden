@@ -440,5 +440,69 @@ class DownloadAndInstallEndToEndTests(_InstallDirFixture):
         updater._install_lock.release()
 
 
+class _FailingAfterFirstChunkResponse:
+    """İlk parçadan sonra gerçek bir ağ kopmasını taklit eder -
+    `read()`'in ikinci çağrısı istisna fırlatır."""
+
+    def __init__(self, data: bytes):
+        self._buf = io.BytesIO(data)
+        self.headers = {"Content-Length": str(len(data))}
+        self._calls = 0
+
+    def read(self, n):
+        self._calls += 1
+        if self._calls > 1:
+            raise OSError("connection reset by peer")
+        return self._buf.read(n)
+
+
+class DownloadFailureDoesNotLeakTempFilesTests(_InstallDirFixture):
+    """PackWarden 0.15.3 güncelleme-mekanizması incelemesi bulgusu:
+    indirme sırasında (kullanıcı iptali DEĞİL, gerçek bir ağ hatası)
+    kesilirse, `tempfile.NamedTemporaryFile(delete=False, ...)` ile
+    oluşturulan `.tar.gz` hiç silinmiyordu - her başarısız deneme
+    `/tmp`'de kalıcı bir dosya bırakıyordu. Düzeltme: indirme döngüsü
+    artık istisnayı yakalayıp geçici dosyayı silip yeniden fırlatıyor
+    (bkz. updater.py: download_failed bayrağı)."""
+
+    def test_network_error_mid_download_cleans_up_the_temp_file(self):
+        _make_install_dir(self.install_dir, "old")
+        tarball = _build_fake_release_tarball("9.9.9")
+
+        before = set(os.listdir(tempfile.gettempdir()))
+        with mock.patch(
+            "bulkuninstaller.updater._fetch_latest_release",
+            return_value={
+                "tag_name": "v9.9.9",
+                "tarball_url": "https://example.invalid/t.tar.gz",
+            },
+        ), mock.patch(
+            "bulkuninstaller.updater._fetch_checksum",
+            return_value=hashlib.sha256(tarball).hexdigest(),
+        ), mock.patch(
+            "bulkuninstaller.updater.urllib.request.urlopen",
+            return_value=_FailingAfterFirstChunkResponse(tarball),
+        ):
+            with self.assertRaises(OSError):
+                updater.download_and_install(
+                    progress=lambda *a: None, log=lambda m: None,
+                    cancelled=lambda: False,
+                )
+        after = set(os.listdir(tempfile.gettempdir()))
+
+        leaked = [
+            name for name in (after - before)
+            if name.endswith(".tar.gz")
+        ]
+        self.assertEqual(
+            leaked, [],
+            f"Başarısız indirme /tmp'de dosya bıraktı: {leaked}",
+        )
+        self.assertIn("old", _read_version_marker(self.install_dir))
+        # Kilit, istisna fırlasa bile serbest bırakılmış olmalı.
+        self.assertTrue(updater._install_lock.acquire(blocking=False))
+        updater._install_lock.release()
+
+
 if __name__ == "__main__":
     unittest.main()

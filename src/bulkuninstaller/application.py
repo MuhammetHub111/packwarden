@@ -43,6 +43,25 @@ def _seed_default_ignored_packwarden():
     prefs.set("ignored_unused_programs", {key: "PackWarden"})
 
 
+def _auto_update_check_is_supported() -> bool:
+    """settings.py yalnızca gerçek bir self-install kurulumunda "Otomatik
+    Güncellemeler" anahtarını gösteriyor (Flatpak'ta veya bir dağıtım
+    paketinde bu anahtar hiç yok) - ama o kontrol sadece UI
+    OLUŞTURULURKEN çalışıyor. Burada tercihin KENDİSİ (settings.json)
+    çalıştırılan kurulum türünden BAĞIMSIZ olarak okunuyor - aynı
+    $XDG_CONFIG_HOME'u paylaşan farklı bir kurulum türünden (örneğin
+    --filesystem=host izniyle gerçek ev dizinini gören bir Flatpak
+    derlemesi) miras kalmış "True" bir değer, download_and_install()'in
+    GERÇEKTEN çalışan kopyayla hiç ilgisi olmayan
+    ~/.local/share/packwarden'i sessizce oluşturmasına/üzerine
+    yazmasına yol açardı. Aynı kontrol burada da tekrarlanıyor."""
+    return (
+        bool(prefs.get("auto_update"))
+        and not host.IN_FLATPAK
+        and SelfInstallBackend().is_available()
+    )
+
+
 class PackWardenApp(Adw.Application):
     def __init__(self):
         super().__init__(
@@ -97,7 +116,7 @@ class PackWardenApp(Adw.Application):
             window = MainWindow(application=self)
         window.present()
 
-        if prefs.get("auto_update"):
+        if _auto_update_check_is_supported():
             self._check_for_update_silently()
 
     def _check_for_update_silently(self):

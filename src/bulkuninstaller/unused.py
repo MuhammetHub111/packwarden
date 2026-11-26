@@ -21,7 +21,11 @@ from .backends.base import Package
 from .leftovers import find_package_leftovers
 
 
-def last_used(pkg: Package, seen_map: dict | None = None) -> float | None:
+def last_used(
+    pkg: Package,
+    seen_map: dict | None = None,
+    _dir_cache: dict | None = None,
+) -> float | None:
     """pkg için bilinen en güncel "son kullanım" zamanı (epoch).
 
     Eşleşen sinyal yoksa None döner — bu "bilinmiyor" demektir, asla
@@ -51,7 +55,7 @@ def last_used(pkg: Package, seen_map: dict | None = None) -> float | None:
         candidates.append(tracked)
 
     latest_leftover: float | None = None
-    for _category, items in find_package_leftovers([pkg]):
+    for _category, items in find_package_leftovers([pkg], _dir_cache):
         for item in items:
             try:
                 mtime = os.path.getmtime(item.path)
@@ -63,3 +67,24 @@ def last_used(pkg: Package, seen_map: dict | None = None) -> float | None:
         candidates.append(latest_leftover)
 
     return max(candidates) if candidates else None
+
+
+def last_used_map(
+    packages: list[Package], seen_map: dict | None = None
+) -> dict[int, float | None]:
+    """last_used()'un toplu hâli - bir tarama penceresindeki (ör.
+    Kullanılmayan Programlar) TÜM paketler için TEK seferde hesaplar.
+
+    Her paket için ayrı ayrı last_used(pkg) çağırmak, LEFTOVER_CATEGORIES'
+    teki birkaç sabit dizini (~/.config, ~/.cache, ...) - ki hepsi
+    paket sayısından BAĞIMSIZ, hep aynı listeyi döndürür - paket sayısı
+    kadar yeniden os.listdir() ediyordu (canlı kod incelemesiyle
+    doğrulanmış gereksiz disk I/O - PackWarden 0.15.x denetim bulgusu).
+    Burada bir dizin-listesi önbelleği tüm paketler arasında
+    paylaşılarak bu tekrar ortadan kaldırılıyor.
+
+    Dönen sözlüğün anahtarı `id(pkg)` (Python nesne kimliği) - pkg.id
+    farklı kaynaklar arasında (teorik olarak) çakışabileceği için
+    güvenli değil, nesne kimliği asla çakışmaz."""
+    dir_cache: dict = {}
+    return {id(pkg): last_used(pkg, seen_map, dir_cache) for pkg in packages}

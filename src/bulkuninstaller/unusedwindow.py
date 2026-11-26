@@ -20,7 +20,7 @@ from .backends.base import format_size
 from .settings import SettingsDialog
 from .i18n import _
 from .removal import RemovalWindow
-from .unused import last_used
+from .unused import last_used_map
 
 PRESETS_DAYS = (90, 180, 365)
 
@@ -1140,7 +1140,12 @@ class UnusedAppsWindow(Adw.Window):
                 # usage.json'ı paket başına değil, tarama başına bir kez
                 # yükle — N paket için N kez dosya okuyup ayrıştırmak yerine.
                 seen_map = usage.get_seen_map()
-                data = [(pkg, last_used(pkg, seen_map)) for pkg in packages]
+                # last_used_map(): last_used()'u paket başına tek tek
+                # çağırmak, LEFTOVER_CATEGORIES'teki birkaç sabit dizini
+                # (~/.config, ~/.cache, ...) paket sayısı kadar yeniden
+                # listeliyordu - toplu hâli bunu tek seferde yapar.
+                used_map = last_used_map(packages, seen_map)
+                data = [(pkg, used_map[id(pkg)]) for pkg in packages]
             except Exception:
                 pass  # pencereyi çökertme; mevcut veri korunur
             finally:

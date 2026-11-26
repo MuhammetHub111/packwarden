@@ -34,9 +34,27 @@
 
   <launchable type="desktop-id">io.github.muhammethub111.PackWarden.desktop</launchable>
 
-  <!-- TODO: GitHub deposu açılınca gerçek adresle güncelle -->
-  <url type="homepage">https://github.com/MuhammetHub111/bulk-uninstaller</url>
-  <url type="bugtracker">https://github.com/MuhammetHub111/bulk-uninstaller/issues</url>
+  <url type="homepage">https://github.com/MuhammetHub111/packwarden</url>
+  <url type="bugtracker">https://github.com/MuhammetHub111/packwarden/issues</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Main window: every installed application, from every package source, in one list</caption>
+      <image>https://raw.githubusercontent.com/MuhammetHub111/packwarden/main/data/screenshots/main.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Unused programs, with the Ignored list expanded</caption>
+      <image>https://raw.githubusercontent.com/MuhammetHub111/packwarden/main/data/screenshots/unused-programs.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Disk map: a treemap of installed applications sized by disk usage and colored by source</caption>
+      <image>https://raw.githubusercontent.com/MuhammetHub111/packwarden/main/data/screenshots/diskmap.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Settings dialog with package list, safety, privacy, language and appearance options</caption>
+      <image>https://raw.githubusercontent.com/MuhammetHub111/packwarden/main/data/screenshots/settings.png</image>
+    </screenshot>
+  </screenshots>
 
   <content_rating type="oars-1.1"/>
 
