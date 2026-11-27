@@ -27,10 +27,11 @@ class SelfInstallBackend(Backend):
         base = os.path.expanduser(INSTALL_DIR)
         version = ""
         try:
-            init_text = open(
+            with open(
                 os.path.join(base, "src/bulkuninstaller/__init__.py"),
                 encoding="utf-8",
-            ).read()
+            ) as f:
+                init_text = f.read()
             match = re.search(r'VERSION\s*=\s*"([^"]+)"', init_text)
             if match:
                 version = match.group(1)

@@ -7,6 +7,7 @@ dönülür (uygulama asla ayar yüzünden açılmamazlık etmez).
 
 import json
 import os
+import tempfile
 
 CONFIG_DIR = os.path.expanduser("~/.config/bulkuninstaller")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "settings.json")
@@ -93,11 +94,55 @@ def get(key: str):
 
 
 def set(key: str, value) -> None:
+    """Ayarı hem bellekteki önbelleğe hem diske yazar.
+
+    Diske yazma atomik ve dayanıklıdır: önce aynı dizinde benzersiz bir
+    geçici dosyaya yazılır, `fsync` ile verinin gerçekten diske indiği
+    garanti edilir, ancak SONRA `os.replace` ile asıl dosyanın yerine
+    konur. usage.py'nin zaten kullandığı desenin aynısı + fsync - bu
+    oturumda gerçek bir disk bağlantı kopması sırasında, fsync'siz bir
+    yazmanın verinin fiziksel diske hiç inmeden "yazıldı" sanılabileceği
+    görüldü; tek başına `os.replace` (fsync olmadan) bunu önlemez, sadece
+    eşzamanlı yazıcılar arasındaki çakışmayı önler. Dizin girdisinin
+    (rename'in) kendisinin de kalıcı olması için CONFIG_DIR ayrıca
+    fsync'leniyor - bu olmadan, dosya içeriği diske inmiş olsa bile,
+    "yeni ada yönlendirme" kaydı güç kaybı sırasında eski dosyayı
+    gösterir durumda kalabilirdi."""
     data = _load()
     data[key] = value
+    tmp_path = None
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        tmp_fd, tmp_path = tempfile.mkstemp(
+            prefix="settings.json.", dir=CONFIG_DIR
+        )
+        # mkstemp() varsayılan olarak 0600 (sadece sahibi okur/yazar)
+        # izniyle oluşturuyor - ayar dosyasının mevcut, her zamanki izni
+        # 0644 (sahibi yazar, herkes okur). os.replace sonrası hedef
+        # dosya, geçici dosyanın iznini miras alır - bunu açıkça eski
+        # izinle eşleştirmezsek, her set() çağrısı dosyanın iznini
+        # sessizce daraltırdı (izin DEĞİŞTİRMEMEK gerekiyor, ne
+        # genişletmek ne daraltmak).
+        os.chmod(tmp_path, 0o644)
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, CONFIG_PATH)
+        tmp_path = None
+        try:
+            dir_fd = os.open(CONFIG_DIR, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass  # dizin fsync'i her dosya sisteminde desteklenmeyebilir
     except OSError:
         pass  # diske yazılamasa da oturum boyunca ayar geçerli kalır
+    finally:
+        if tmp_path is not None:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass

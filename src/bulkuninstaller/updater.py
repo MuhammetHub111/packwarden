@@ -265,38 +265,38 @@ def _download_and_install_locked(progress, log, cancelled) -> bool:
         return False
 
     log("Downloading update…")
-    response = urllib.request.urlopen(tarball_url, timeout=30)
-    total_header = response.headers.get("Content-Length")
-    total = int(total_header) if total_header else None
+    with urllib.request.urlopen(tarball_url, timeout=30) as response:
+        total_header = response.headers.get("Content-Length")
+        total = int(total_header) if total_header else None
 
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".tar.gz")
-    done = 0
-    digest = hashlib.sha256()
-    download_failed = False
-    try:
-        while True:
-            if cancelled():
-                log("Update cancelled.")
-                return False
-            chunk = response.read(65536)
-            if not chunk:
-                break
-            tmp.write(chunk)
-            digest.update(chunk)
-            done += len(chunk)
-            progress(done / total if total else None, done, total)
-    except Exception:
-        # Indirme sirasinda bir ag hatasi (bkz. asagidaki "finally") bu
-        # gecici dosyayi (delete=False ile olusturuldu) temizlemeden
-        # birakiyordu - her basarisiz (iptal DEGIL, GERCEK bir hata ile
-        # kesilen) guncelleme denemesi /tmp'de kalici, yuzlerce MB'lik
-        # bir .tar.gz dosyasi biriktiriyordu.
-        download_failed = True
-        raise
-    finally:
-        tmp.close()
-        if cancelled() or download_failed:
-            os.unlink(tmp.name)
+        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".tar.gz")
+        done = 0
+        digest = hashlib.sha256()
+        download_failed = False
+        try:
+            while True:
+                if cancelled():
+                    log("Update cancelled.")
+                    return False
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                tmp.write(chunk)
+                digest.update(chunk)
+                done += len(chunk)
+                progress(done / total if total else None, done, total)
+        except Exception:
+            # Indirme sirasinda bir ag hatasi (bkz. asagidaki "finally") bu
+            # gecici dosyayi (delete=False ile olusturuldu) temizlemeden
+            # birakiyordu - her basarisiz (iptal DEGIL, GERCEK bir hata ile
+            # kesilen) guncelleme denemesi /tmp'de kalici, yuzlerce MB'lik
+            # bir .tar.gz dosyasi biriktiriyordu.
+            download_failed = True
+            raise
+        finally:
+            tmp.close()
+            if cancelled() or download_failed:
+                os.unlink(tmp.name)
 
     if cancelled():
         return False

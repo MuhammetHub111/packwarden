@@ -70,14 +70,28 @@ def _build_fake_release_tarball(version_marker: str) -> bytes:
 
 class _FakeHttpResponse:
     """urllib.request.urlopen()'ın tarball indirme çağrısı için yeterli
-    taklit - gerçek kod sadece .headers.get(...) ve .read(n) kullanıyor."""
+    taklit - gerçek kod artık bunu `with ... as response:` ile kullanıyor
+    (bkz. updater.py E2 düzeltmesi), bu yüzden gerçek
+    http.client.HTTPResponse gibi __enter__/__exit__/close() destekliyor -
+    __exit__ her zaman close()'u çağırır, tıpkı gerçek bağlantı gibi."""
 
     def __init__(self, data: bytes):
         self._buf = io.BytesIO(data)
         self.headers = {"Content-Length": str(len(data))}
+        self.closed = False
 
     def read(self, n):
         return self._buf.read(n)
+
+    def close(self):
+        self.closed = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc_info):
+        self.close()
+        return False
 
 
 class _InstallDirFixture(unittest.TestCase):
@@ -448,12 +462,23 @@ class _FailingAfterFirstChunkResponse:
         self._buf = io.BytesIO(data)
         self.headers = {"Content-Length": str(len(data))}
         self._calls = 0
+        self.closed = False
 
     def read(self, n):
         self._calls += 1
         if self._calls > 1:
             raise OSError("connection reset by peer")
         return self._buf.read(n)
+
+    def close(self):
+        self.closed = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc_info):
+        self.close()
+        return False
 
 
 class DownloadFailureDoesNotLeakTempFilesTests(_InstallDirFixture):
@@ -502,6 +527,80 @@ class DownloadFailureDoesNotLeakTempFilesTests(_InstallDirFixture):
         # Kilit, istisna fırlasa bile serbest bırakılmış olmalı.
         self.assertTrue(updater._install_lock.acquire(blocking=False))
         updater._install_lock.release()
+
+
+class HttpResponseIsClosedTests(_InstallDirFixture):
+    """PackWarden güvenlik denetimi bulgusu (E2): urlopen()'ın döndürdüğü
+    bağlantı `with` olmadan hiç kapatılmıyordu - CPython'da çöp
+    toplayıcıya güveniyordu. Artık `with ... as response:` kullanılıyor
+    (bkz. updater.py); bu test, işlem BAŞARIYLA bittiğinde bağlantının
+    gerçekten kapatıldığını (sahte yanıtın close()'unun çağrıldığını)
+    doğruluyor - CPython'ın çöp toplamasına güvenmeden, doğrudan."""
+
+    def test_response_is_closed_after_a_successful_download(self):
+        _make_install_dir(self.install_dir, "old")
+        tarball = _build_fake_release_tarball("9.9.9")
+        checksum = hashlib.sha256(tarball).hexdigest()
+        fake_response = _FakeHttpResponse(tarball)
+
+        with mock.patch(
+            "bulkuninstaller.updater._fetch_latest_release",
+            return_value={
+                "tag_name": "v9.9.9",
+                "tarball_url": "https://example.invalid/t.tar.gz",
+            },
+        ), mock.patch(
+            "bulkuninstaller.updater._fetch_checksum", return_value=checksum
+        ), mock.patch(
+            "bulkuninstaller.updater.urllib.request.urlopen",
+            return_value=fake_response,
+        ):
+            ok = updater.download_and_install(
+                progress=lambda *a: None, log=lambda m: None,
+                cancelled=lambda: False,
+            )
+
+        self.assertTrue(ok)
+        self.assertTrue(
+            fake_response.closed,
+            "İndirme başarıyla bittikten sonra HTTP yanıtı kapatılmalı",
+        )
+
+    def test_response_is_closed_even_when_the_download_fails(self):
+        _make_install_dir(self.install_dir, "old")
+        tarball = _build_fake_release_tarball("9.9.9")
+        checksum = hashlib.sha256(tarball).hexdigest()
+        fake_response = _FakeHttpResponse(tarball)
+        real_read = fake_response.read
+
+        def failing_read(n):
+            raise OSError("connection reset by peer")
+
+        fake_response.read = failing_read
+
+        with mock.patch(
+            "bulkuninstaller.updater._fetch_latest_release",
+            return_value={
+                "tag_name": "v9.9.9",
+                "tarball_url": "https://example.invalid/t.tar.gz",
+            },
+        ), mock.patch(
+            "bulkuninstaller.updater._fetch_checksum", return_value=checksum
+        ), mock.patch(
+            "bulkuninstaller.updater.urllib.request.urlopen",
+            return_value=fake_response,
+        ):
+            with self.assertRaises(OSError):
+                updater.download_and_install(
+                    progress=lambda *a: None, log=lambda m: None,
+                    cancelled=lambda: False,
+                )
+
+        fake_response.read = real_read  # temizlik, sadece netlik için
+        self.assertTrue(
+            fake_response.closed,
+            "İndirme hatayla kesilse bile HTTP yanıtı kapatılmalı",
+        )
 
 
 if __name__ == "__main__":

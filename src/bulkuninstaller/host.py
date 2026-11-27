@@ -102,7 +102,18 @@ def spawn(argv: list[str]) -> SpawnedProcess:
 
 
 def command_exists(name: str) -> bool:
+    """`name` host'ta çalıştırılabilir bir komut mu?
+
+    `name`, shell string'ine f-string ile gömülmüyor - sabit bir shell
+    komutuna (`command -v "$1"`) konumsal parametre ($1) olarak
+    geçiriliyor. Şu an bu fonksiyonu çağıran 14 yerin tamamı sabit
+    string kullanıyor (ör. "pacman", "wine") - yani bugün sömürülebilir
+    bir enjeksiyon yok; ama ileride biri bu fonksiyonu değişken bir
+    adla çağırırsa, bu desen onu baştan güvenli kılıyor."""
     try:
-        return run(["sh", "-c", f"command -v {name}"], timeout=15).returncode == 0
+        return run(
+            ["sh", "-c", 'command -v "$1" >/dev/null', "_", name],
+            timeout=15,
+        ).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
