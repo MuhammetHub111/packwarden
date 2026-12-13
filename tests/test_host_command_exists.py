@@ -16,6 +16,7 @@ kurulmaz/kaldırılmaz.
 """
 
 import os
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -130,6 +131,86 @@ class CommandIsPassedAsASeparateArgumentTests(unittest.TestCase):
         # "sh -c <sabit-komut>" kısmı İKİ farklı ad için de BİREBİR AYNI
         # olmalı - değişen tek şey sonundaki argv elemanı.
         self.assertEqual(argv_pacman[:3], argv_dnf[:3])
+
+
+class RunPrivilegedMissingPkexecTests(unittest.TestCase):
+    """Madde A (B1): pkexec kurulu değilse (ör. i3/sway gibi bir polkit
+    ajanı olmayan minimal masaüstü), run_privileged() ham bir
+    FileNotFoundError sızdırmak yerine anlaşılır bir hata döndürmeli -
+    ve bu, backends/base.py:Backend.remove()'ın "cancelled" (126/127)
+    olarak ele aldığı koddan AYRI olmalı, çünkü eksik pkexec bir
+    kullanıcı iptali değil, gerçek bir yapılandırma sorunudur."""
+
+    def test_missing_pkexec_does_not_raise(self):
+        with mock.patch(
+            "bulkuninstaller.host.command_exists", return_value=False
+        ):
+            try:
+                result = host.run_privileged(["pacman", "-R", "foo"])
+            except FileNotFoundError:
+                self.fail("run_privileged() ham FileNotFoundError sızdırdı")
+        self.assertIsNotNone(result)
+
+    def test_missing_pkexec_returncode_is_not_126_or_127(self):
+        # 126/127 pkexec'in KENDİSİ çalışıp "kullanıcı reddetti/
+        # yetkilendirme başarısız" demek içindir - pkexec'in hiç kurulu
+        # olmaması bununla KARIŞTIRILMAMALI (sessiz "iptal" sanılmamalı).
+        with mock.patch(
+            "bulkuninstaller.host.command_exists", return_value=False
+        ):
+            result = host.run_privileged(["pacman", "-R", "foo"])
+        self.assertNotIn(result.returncode, (126, 127))
+
+    def test_missing_pkexec_stderr_mentions_pkexec_and_stdout_is_empty(self):
+        with mock.patch(
+            "bulkuninstaller.host.command_exists", return_value=False
+        ):
+            result = host.run_privileged(["pacman", "-R", "foo"])
+        self.assertIn("pkexec", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_missing_pkexec_result_is_a_real_completed_process(self):
+        # Çağıran taraf (Backend.remove()) proc.returncode/.stdout/.stderr
+        # okuyor - dönen nesne gerçek bir CompletedProcess olmalı, özel
+        # bir tür değil.
+        with mock.patch(
+            "bulkuninstaller.host.command_exists", return_value=False
+        ):
+            result = host.run_privileged(["pacman", "-R", "foo"])
+        self.assertIsInstance(result, subprocess.CompletedProcess)
+
+    def test_missing_pkexec_never_actually_invokes_run(self):
+        with mock.patch(
+            "bulkuninstaller.host.command_exists", return_value=False
+        ), mock.patch("bulkuninstaller.host.run") as run_mock:
+            host.run_privileged(["pacman", "-R", "foo"])
+        run_mock.assert_not_called()
+
+
+class RunPrivilegedPresentPkexecTests(unittest.TestCase):
+    """pkexec kuruluysa davranış tamamen eskisi gibi kalmalı -
+    run(["pkexec"] + argv, timeout=...) değişmeden çağrılmalı."""
+
+    def test_present_pkexec_delegates_to_run_unchanged(self):
+        with mock.patch(
+            "bulkuninstaller.host.command_exists", return_value=True
+        ), mock.patch(
+            "bulkuninstaller.host.run", return_value="sentinel"
+        ) as run_mock:
+            result = host.run_privileged(["pacman", "-R", "foo"])
+        run_mock.assert_called_once_with(
+            ["pkexec", "pacman", "-R", "foo"], timeout=1800
+        )
+        self.assertEqual(result, "sentinel")
+
+    def test_present_pkexec_forwards_a_custom_timeout(self):
+        with mock.patch(
+            "bulkuninstaller.host.command_exists", return_value=True
+        ), mock.patch("bulkuninstaller.host.run") as run_mock:
+            host.run_privileged(["pacman", "-R", "foo"], timeout=42)
+        run_mock.assert_called_once_with(
+            ["pkexec", "pacman", "-R", "foo"], timeout=42
+        )
 
 
 if __name__ == "__main__":

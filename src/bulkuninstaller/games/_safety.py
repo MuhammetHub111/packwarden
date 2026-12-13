@@ -83,3 +83,47 @@ def is_critical(path: str) -> bool:
         if basename in _CRITICAL_BASENAMES_FALLBACK:
             return True
     return False
+
+
+def is_safe_game_directory(path: str) -> bool:
+    """Lutris/GOG gibi SABİT bir kütüphane kökü olmayan kaynaklardan
+    gelen bir kurulum dizini, rmtree() ile silinmeye uygun mu?
+
+    Steam için kesin bir kök bilindiğinden `is_within()` kullanılabiliyor
+    (bkz. yukarısı) - ama Lutris/GOG'un öyle sabit bir kökü yok, kullanıcı
+    oyunlarını herhangi bir yere (başka bir disk/bölüm dahil) kurabilir.
+    Bu yüzden `is_within()`'i buraya uyarlamak anlamsız; onun yerine
+    `is_critical()`'in kara listesine, GERÇEK bir oyun klasörünün ASLA
+    taşıyamayacağı iki biçimsel özelliği ek eleme olarak katıyoruz:
+
+    - path MUTLAK olmalı: Lutris'in pga.db'si ve Heroic'in installed.json'ı
+      HER ZAMAN mutlak yol yazar (kaynak koddan doğrulandı) - göreli bir
+      değer, os.getcwd()'e bağımlı öngörülemez bir hedefe işaret eder ve
+      bu başlı başına bir bozulma/kurcalanma işaretidir.
+    - path bir dosya sisteminin/bölümün KENDİSİ (bir bağlama noktası)
+      OLMAMALI: gerçek bir oyun kurulumu asla bir diskin tam kökünde
+      durmaz, hep onun ALTINDAKİ bir alt klasördür (ör. "/mnt/Disk/Games/
+      Ad", "/mnt/Disk" değil) - `os.path.ismount()` ile, "başka bir
+      diskin TAMAMEN silinmesi" riski (denetimde tespit edilen asıl
+      senaryo) burada kapatılıyor; gerçek hiçbir kurulumu etkilemeden."""
+    if not path or not os.path.isabs(path):
+        return False
+    if is_critical(path):
+        return False
+    real = os.path.realpath(path)
+    try:
+        os.lstat(real)
+    except OSError:
+        # Yol doğrulanamıyor - ör. bozuk/döngüsel bir sembolik bağ
+        # (os.path.realpath() döngüde sonsuza kadar DÖNMEZ ama en
+        # iyi-çaba ile, var olmayan/erişilemeyen bir sonuç üretebilir).
+        # Gerçek çağıranlar (lutris.py/heroic.py) zaten bu fonksiyonu
+        # ÖNCE kendi os.path.isdir() kontrolünden geçirip çağırıyor, bu
+        # yüzden pratikte bu dal pek tetiklenmez - ama bu fonksiyonun
+        # KENDİ sözleşmesi ("rmtree()'ye uygun mu?") yalnızca o dış
+        # koruyucuya güvenmemeli: doğrulanamayan bir yol asla "güvenli"
+        # sayılmamalı (fail-closed).
+        return False
+    if os.path.ismount(real):
+        return False
+    return True

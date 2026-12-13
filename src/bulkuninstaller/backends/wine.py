@@ -20,6 +20,7 @@ kaynaklardan farklı olarak "sessiz/etkileşimsiz" garantisi verilemez.
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 
@@ -120,8 +121,34 @@ def _uninstall_string(entry: dict) -> str | None:
     aksi halde kaldırma, hiç kimsenin tıklamayacağı bir onay penceresinin
     arkasında süresiz bekleyebilir (bkz. host.run()'daki 600 saniyelik
     timeout - kullanıcı başka bir işle meşgulse bu süre dolana kadar
-    "kaldırılıyor" gibi görünüp aslında hiçbir şey yapmıyor olabilirdi)."""
-    return entry.get("QuietUninstallString") or entry.get("UninstallString")
+    "kaldırılıyor" gibi görünüp aslında hiçbir şey yapmıyor olabilirdi).
+
+    Her iki alan da registry'de REG_SZ (str) olması beklenir, ama bazı
+    installer'lar bunları da REG_DWORD (int) yazabiliyor -
+    InstallLocation/DisplayIcon için zaten görülen aynı tuzak (bkz.
+    _windows_path_to_unix). TEK bozuk bir kaldırma komutu,
+    _split_uninstall_string()'in `.strip()`'ini çökertip - remove()'da
+    `argv = self._wine_argv(...)` try bloğunun DIŞINDA olduğu için -
+    TÜM toplu kaldırmayı durdurabiliyordu. Bu yüzden her iki alan
+    BAĞIMSIZ olarak doğrulanıyor - biri bozuksa DİĞERİ (geçerliyse)
+    hâlâ kullanılabilir; ikisi de bozuksa çağıranın ZATEN sahip olduğu
+    "kullanılabilir bir kaldırma komutu yok" güvenli yoluna (None)
+    düşülüyor, sessizce yutulmuyor (stderr'e tanı mesajı yazılıyor)."""
+    def _valid_str(key: str) -> str | None:
+        value = entry.get(key)
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            print(
+                f"PackWarden: Wine registry girdisinde beklenmeyen bir "
+                f"'{key}' değeri taşıyor ({value!r}, tür="
+                f"{type(value).__name__}) - bu alan yok sayılıyor.",
+                file=sys.stderr,
+            )
+            return None
+        return value
+
+    return _valid_str("QuietUninstallString") or _valid_str("UninstallString")
 
 
 def _key_exists(reg_path_file: str, key: str) -> bool:
@@ -202,12 +229,33 @@ def _split_uninstall_string(raw: str, prefix: str) -> list[str]:
     return raw.split()
 
 
-def _windows_path_to_unix(prefix: str, windows_path: str) -> str | None:
+def _windows_path_to_unix(prefix: str, windows_path) -> str | None:
     """'C:\\Program Files\\Foo\\bar.exe' -> '<prefix>/drive_c/Program Files/Foo/bar.exe'.
 
     Yalnızca C: sürücüsü destekleniyor — Wine prefix'lerinin neredeyse
     tamamında kurulumlar oraya gider, başka harfler (özel bağlanmış
-    sürücüler) kapsanmıyor."""
+    sürücüler) kapsanmıyor.
+
+    `windows_path` (InstallLocation/DisplayIcon) registry'de HER ZAMAN
+    str (REG_SZ) olması beklenir, ama bazı installer'lar bu alanı
+    REG_DWORD (int) olarak yazabiliyor - `_parse_uninstall_entries()`
+    zaten `EstimatedSize` için bu riski bilip ayrıca kontrol ediyor
+    (bkz. `isinstance(size_kb, int)`), ama InstallLocation/DisplayIcon
+    için bu kontrol hiç yoktu. Gerçek bir raporda, TEK böyle bir kayıt
+    burada `.split()` ile çökerek `list_packages()`'ın TAMAMINI (o
+    prefix'teki TÜM Wine paketlerini, hatta diğer prefix'leri de)
+    sessizce kaybettiriyordu - hiçbir hata gösterilmeden. Bu yüzden
+    burada açık bir tür kontrolü yapılıyor; sessizce yutmak yerine
+    (Package.__post_init__'teki aynı tanılama deseniyle tutarlı
+    biçimde) stderr'e bir tanı mesajı yazılıyor."""
+    if not isinstance(windows_path, str):
+        print(
+            f"PackWarden: Wine registry girdisinde beklenmeyen bir "
+            f"yol değeri taşıyor ({windows_path!r}, tür="
+            f"{type(windows_path).__name__}) - bu alan yok sayılıyor.",
+            file=sys.stderr,
+        )
+        return None
     windows_path = windows_path.split(",")[0].strip('"').strip()
     if not windows_path.upper().startswith("C:"):
         return None

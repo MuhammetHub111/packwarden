@@ -11,6 +11,8 @@ import os
 import subprocess
 import threading
 
+from .i18n import _
+
 IN_FLATPAK = os.path.exists("/.flatpak-info")
 
 
@@ -42,7 +44,35 @@ def run_privileged(argv: list[str], timeout: int | None = 1800) -> subprocess.Co
 
     pkexec exit codes: 126 = user dismissed the auth dialog,
     127 = authorization failed.
-    """
+
+    `pkexec`'in kendisi KURULU DEĞİLSE (minimal pencere yöneticili -
+    i3/sway gibi - bir polkit ajanı olmayan kurulumlarda gerçek, canlı
+    bir durum - özellikle apk/xbps/portage'ın hedef kitlesinde) daha
+    önce `subprocess.run` doğrudan ham bir `FileNotFoundError` fırlatırdı;
+    bu, çağıranın genel `except Exception` bloğunca yakalanıp
+    kullanıcıya ".../pkexec'in olmadığına dair" teknik/ham bir metin
+    olarak gösterilirdi. Burada ÖNCEDEN kontrol edilip anlaşılır bir
+    mesajla, GERÇEK bir subprocess sonucu gibi (CompletedProcess)
+    döndürülüyor - çağıran tarafın (backends/base.py:Backend.remove())
+    `proc.returncode`/`proc.stdout`/`proc.stderr` okuyan mevcut kodu
+    hiç değişmeden çalışmaya devam ediyor. Dönüş kodu kasıtlı olarak
+    126/127 DIŞINDA (1) seçildi - bunlar "kullanıcı reddetti/yetkilendirme
+    başarısız" (bkz. yukarıdaki docstring) anlamına geliyor ve
+    `Backend.remove()`'da "cancelled" (sessiz, hata diyaloğu göstermeyen)
+    olarak ele alınıyor - pkexec'in hiç kurulu olmaması bir "iptal"
+    DEĞİL, gerçek bir yapılandırma sorunudur, kullanıcıya açıkça
+    gösterilmelidir."""
+    if not command_exists("pkexec"):
+        return subprocess.CompletedProcess(
+            args=["pkexec"] + argv,
+            returncode=1,
+            stdout="",
+            stderr=_(
+                "pkexec is not installed. Install a polkit authentication "
+                "agent to remove packages that require administrator "
+                "privileges."
+            ),
+        )
     return run(["pkexec"] + argv, timeout=timeout)
 
 

@@ -1,3 +1,4 @@
+import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -25,6 +26,57 @@ class Package:
     icon_path: str = ""  # absolute path to a real icon/cover, if the backend has one
     has_desktop_entry: bool | None = None  # backend belirlediyse True/False, aksi None
 
+    # Wine içinde çalışan bir yükleyicinin (ör. Epic Games Launcher)
+    # KENDİ defterine göre tespit edilen, install_path/size'ın dışında
+    # kalan ek konumlar - ASLA install_path/size'ın üzerine yazılmaz,
+    # ASLA otomatik silme hedefi olmaz (bkz. games/lutris.py). Her
+    # girdi: {"name": str, "path": str, "exists": bool,
+    # "classification": str (_wineprefix.MappingKind.value),
+    # "reported_size": int | None (KAYNAĞIN bildirdiği değer, gerçek
+    # disk taraması DEĞİL), "source": str}.
+    extra_locations: list[dict] = field(default_factory=list)
+    # Kaynağın kendi kaydındaki (ör. Lutris pga.db) kurulum dizini
+    # artık diskte yoksa True - taşınmış/silinmiş olabilir, size=0
+    # bu yüzden "oyun yok" anlamına gelmeyebilir.
+    install_path_missing: bool = False
+    # Kaynağın (ör. Epic Games Launcher manifesti) KENDİ bildirdiği,
+    # DOĞRULANMAMIŞ kurulum boyutu - gerçek bir disk taraması DEĞİL.
+    # Bilerek `size`'dan AYRI tutulur: `size` HER ZAMAN (doluysa) gerçek
+    # ölçülmüş bir değerdir, bu alan asla `size`'ın yerine KULLANILMAZ -
+    # Özellikler ekranı bunu ayrı, açıkça etiketlenmiş bir satırda
+    # gösterir (bkz. games/lutris_epic.py, window.py:_properties_body).
+    reported_size: int | None = None
+
+    # Tiplerine göre HER ZAMAN str taşıması gereken alanlar - __post_init__
+    # bunların tümünü aynı tek, ortak doğrulama noktasından geçirir.
+    _STR_FIELDS = ("name", "version", "publisher", "install_path", "license")
+
+    def __post_init__(self) -> None:
+        """Yukarıdaki `_STR_FIELDS`in HER ZAMAN gerçek bir str olmasını
+        garanti eden tek, ortak doğrulama noktası — bu olmadan onu
+        tüketen her yer (packagetable.py'nin alfabetik sıralaması,
+        window.py'deki sütun başına ~10 ayrı sort_key, ikon eşlemesi)
+        kendi başına savunma yazmak zorunda kalırdı. Gerçek bir kullanıcı
+        raporunda (Kubuntu), TEK bozuk bir `name` (None ya da beklenmeyen
+        bir tür) ana listedeki paketlerin TAMAMINI görünmez kılmıştı -
+        bkz. packagetable.py:PackageTableArea._rebuild(). Aynı tuzak,
+        Wine registry'sinin `version`/`publisher` gibi alanları da
+        REG_DWORD (int) yazabilmesi yüzünden `version`/`publisher`/
+        `install_path`/`license` için de canlı olarak doğrulandı - bkz.
+        backends/wine.py'deki DWORD koruması (InstallLocation/
+        DisplayIcon/UninstallString) ile aynı kök tuzak, farklı alanlar."""
+        for field_name in self._STR_FIELDS:
+            value = getattr(self, field_name)
+            if isinstance(value, str):
+                continue
+            print(
+                f"PackWarden: Package(id={self.id!r}) beklenmeyen bir "
+                f"'{field_name}' değeri taşıyor ({value!r}, tür="
+                f"{type(value).__name__}) — normalize ediliyor.",
+                file=sys.stderr,
+            )
+            setattr(self, field_name, str(value) if value is not None else "")
+
 
 @dataclass
 class RemoveResult:
@@ -43,6 +95,14 @@ class Backend(ABC):
     id: str = ""
     display_name: str = ""
     needs_root: bool = True
+    # Bu kaynaktan gelen paketler kaldırılabilir mi? Varsayılan True -
+    # TÜM mevcut backend'lerin davranışı değişmeden kalır. Yalnızca
+    # kaldırmayı KASITLI olarak desteklemeyen bir backend (ör.
+    # games/lutris_epic.py - Lutris Wine öneğinden tespit edilen Epic
+    # oyunları, henüz kendi başlarına güvenle kaldırılamaz) bunu
+    # False yapar; window.py/unusedwindow.py bu paketler için kaldırma
+    # eylemini hiç TEKLİF ETMEZ (bkz. MainWindow._is_removable()).
+    supports_removal: bool = True
 
     @abstractmethod
     def is_available(self) -> bool:

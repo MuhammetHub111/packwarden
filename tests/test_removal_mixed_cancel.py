@@ -73,7 +73,20 @@ class _ScriptedBackend:
 
     def remove(self, ids):
         self.calls.append(list(ids))
-        return self._result
+        result = self._result
+        if not result.ok and not result.failed_ids:
+            # GERCEK backend'ler (base.py/wine.py/lutris.py/heroic.py)
+            # ok=False oldugunda failed_ids'i HER ZAMAN doldurur (bkz.
+            # backends/base.py:Backend.remove() - basarisizlikta
+            # `failed_ids=ids`). Bu testler, ids listesini ONCEDEN
+            # bilmedigi icin RemoveResult'u failed_ids'siz kurdu - burada,
+            # removal.py'nin artik GERCEKTEN okudugu bu alani, gercek
+            # backend'lerle AYNI sozlesmeye uyacak sekilde tamamliyoruz.
+            result = RemoveResult(
+                ok=result.ok, output=result.output,
+                cancelled=result.cancelled, failed_ids=list(ids),
+            )
+        return result
 
 
 def _make_window(pkgs, backends):
@@ -107,7 +120,8 @@ class MixedBackendCancelTests(unittest.TestCase):
     def _on_done_args(self):
         """_on_done'a planlanan (errors, leftover_errors, removed_count,
         cancelled_count, backup_path, cleaned, closed_running,
-        affected_flatpak_apps) argümanlarını döner."""
+        unbacked_up_count, unconfirmed_game_names, affected_flatpak_apps)
+        argümanlarını döner."""
         self.assertTrue(self.idle_add_mock.called)
         args = self.idle_add_mock.call_args[0]
         return args[1:]
@@ -136,7 +150,7 @@ class MixedBackendCancelTests(unittest.TestCase):
             win._start(backup_base=None)
 
         errors, leftover_errors, removed_count, cancelled_count, _bp, _cleaned, \
-            _closed, affected = self._on_done_args()
+            _closed, _unbacked, _unconfirmed, affected = self._on_done_args()
 
         self.assertEqual(errors, [])
         self.assertEqual(leftover_errors, [])
@@ -302,6 +316,103 @@ class LeftoverFilteringOnPartialSuccessTests(unittest.TestCase):
             win._start(backup_base=None)
             find_mock.assert_not_called()
             remove_mock.assert_called_once_with([leftover_foo])
+
+
+class SingleBackendPerItemPartialSuccessTests(unittest.TestCase):
+    """Madde C (B4): TEK bir backend.remove() çağrısında, verilen id
+    listesinin BİR KISMI başarılı BİR KISMI başarısız olabilir (gerçek
+    davranış: Wine/Lutris/Heroic, her programı kendi döngüsünde tek tek
+    kaldırıp `ok=False` ama `failed_ids`'te SADECE gerçekten başarısız
+    olanı döndürür - bkz. backends/wine.py, games/lutris.py,
+    games/heroic.py). Bu artık backend genelindeki `result.ok`'a göre
+    DEĞİL, her id'nin `failed_ids`'te olup olmadığına göre ayrı ayrı
+    değerlendiriliyor; bu sınıf TEK backend + KARIŞIK sonuç durumunu
+    doğrudan hedefler (diğer sınıflar farklı backend'lerin birbirinden
+    bağımsız değerlendirildiğini test ediyordu, bunu değil)."""
+
+    def setUp(self):
+        self.close_running_patcher = mock.patch(
+            "bulkuninstaller.removal.usage.close_running", return_value=False
+        )
+        self.close_running_patcher.start()
+        self.thread_patcher = mock.patch(
+            "bulkuninstaller.removal.threading.Thread",
+            side_effect=lambda target=None, daemon=None: _ImmediateThread(target),
+        )
+        self.thread_patcher.start()
+        self.idle_add_patcher = mock.patch("bulkuninstaller.removal.GLib.idle_add")
+        self.idle_add_mock = self.idle_add_patcher.start()
+
+    def tearDown(self):
+        self.close_running_patcher.stop()
+        self.thread_patcher.stop()
+        self.idle_add_patcher.stop()
+
+    def test_the_successful_item_is_counted_removed_and_the_failed_one_is_not(self):
+        wine = _ScriptedBackend(
+            "wine", "Wine",
+            RemoveResult(
+                ok=False,
+                output="GoodApp: kaldırıldı\nBadApp: kaldırma başarısız",
+                failed_ids=["bad"],
+            ),
+        )
+        good_pkg = _pkg("wine", "GoodApp", "good")
+        bad_pkg = _pkg("wine", "BadApp", "bad")
+        win = _make_window([good_pkg, bad_pkg], [wine])
+        win._checks = []
+
+        win._start(backup_base=None)
+
+        # TEK çağrı, İKİ id birlikte gönderildi - backend kendi içinde
+        # id başına döngü kuruyor, PackWarden onu İKİ AYRI remove()
+        # çağrısına BÖLMÜYOR.
+        self.assertEqual(wine.calls, [["good", "bad"]])
+
+        errors, leftover_errors, removed_count, cancelled_count, *_rest = (
+            self._on_done_args()
+        )
+        # Sadece GERÇEKTEN başarısız olan (bad) sayılmadı - good HÂLÂ
+        # kaldırılmış sayılmalı, tüm backend "ok=False" döndürdü diye
+        # ikisi de "kaldırılmadı" sanılmamalı.
+        self.assertEqual(removed_count, 1)
+        self.assertEqual(cancelled_count, 0)
+        # Gerçek bir hata vardı (BadApp için) - bu sessizce yutulmamalı.
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Wine", errors[0])
+
+    def _on_done_args(self):
+        self.assertTrue(self.idle_add_mock.called)
+        return self.idle_add_mock.call_args[0][1:]
+
+    def test_only_the_succeeded_items_leftovers_are_rescanned_and_removed(self):
+        wine = _ScriptedBackend(
+            "wine", "Wine",
+            RemoveResult(
+                ok=False, output="BadApp: kaldırma başarısız",
+                failed_ids=["bad"],
+            ),
+        )
+        good_pkg = _pkg("wine", "GoodApp", "good")
+        bad_pkg = _pkg("wine", "BadApp", "bad")
+        win = _make_window([good_pkg, bad_pkg], [wine])
+
+        leftover_good = Leftover(path="/home/x/.wine/good-leftover", size=5)
+        win._checks = [(_CheckStub(), leftover_good)]
+
+        with mock.patch(
+            "bulkuninstaller.removal.find_package_leftovers"
+        ) as find_mock, mock.patch(
+            "bulkuninstaller.removal.remove_leftovers"
+        ) as remove_mock:
+            find_mock.return_value = [("App data", [leftover_good])]
+            remove_mock.return_value = []
+            win._start(backup_base=None)
+
+            # Yeniden taramaya SADECE başarıyla kaldırılan paket (good)
+            # gönderildi - başarısız olan (bad) hiç dahil edilmedi.
+            find_mock.assert_called_once_with([good_pkg])
+            remove_mock.assert_called_once_with([leftover_good])
 
 
 if __name__ == "__main__":

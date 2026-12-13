@@ -21,7 +21,9 @@
     <p>Features:</p>
     <ul>
       <li>One list for all package managers: pacman, APT, DNF, Flatpak</li>
-      <li>Also manages game libraries: Steam, Heroic (Epic, GOG) and Lutris</li>
+      <li>Also manages Windows apps installed through Wine, and game libraries from Steam, Heroic (Epic, GOG, Amazon) and Lutris</li>
+      <li>Shows leftover settings, caches and data before removal, with a backup saved first</li>
+      <li>Flags apps you haven't used in a while, so you can clean up what you no longer need</li>
       <li>Search, filter by source, sort by installed size</li>
       <li>Batch uninstall with a single confirmation</li>
       <li>Secure privilege handling through polkit (pkexec)</li>
@@ -59,6 +61,47 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.16.0" date="2026-12-12">
+      <description>
+        <p>
+          Adds a safer, explicit confirmation step before deleting a Lutris
+          or GOG (Heroic) game's install folder, alongside a long list of
+          reliability, security and AppStream metadata fixes.
+        </p>
+        <p>New:</p>
+        <ul>
+          <li>Removing a Lutris or GOG (Heroic) game now lists its exact install folder and requires explicitly checking it before it will be deleted; any such folder left unchecked is kept untouched instead of being removed automatically.</li>
+          <li>Epic Games Store titles installed inside a Lutris-managed Wine prefix are now detected and listed as their own independent entries in the main package list, each with its own publisher, version, real installed size and icon.</li>
+          <li>These Lutris-detected Epic entries can now be removed directly from PackWarden, with the same install-path safety checks already used for Lutris and GOG (Heroic) games, plus explicit protection for the shared Wine prefix and its drive mappings so only the selected game's own files are ever deleted.</li>
+          <li>Launching a Heroic or a Lutris-detected Epic game now always targets the exact installation (or Wine prefix) it actually belongs to, instead of relying on an ambiguous system-wide lookup that could silently launch the wrong Heroic copy, fail to open the game at all, or launch an unrelated application.</li>
+          <li>PackWarden can now detect games installed through a native and a Flatpak Heroic installation at the same time, instead of only the first one it happened to find.</li>
+          <li>Heroic Epic game sizes are now calculated from actual disk usage instead of an unreliable self-reported value, and a shared installation folder is no longer counted more than once toward a single game's size.</li>
+          <li>GOG game icons shown through Heroic now use the catalog's dedicated square icon image instead of a cropped portrait cover.</li>
+          <li>Added four existing application screenshots to AppStream metadata.</li>
+        </ul>
+        <p>Fixed:</p>
+        <ul>
+          <li>Updated outdated homepage and bug tracker URLs in AppStream metadata.</li>
+          <li>Updating the app while a download failed partway through (a real network error, not a user cancellation) could leave a leftover archive file in /tmp indefinitely.</li>
+          <li>The silent auto-update check performed at startup didn't re-verify the install type before running, and could in rare cases silently attempt to create an unrelated data directory belonging to a different install type.</li>
+          <li>Writing settings to disk used a plain, non-atomic write; an interruption partway through could leave the settings file corrupted. Settings are now written to a temporary file and renamed into place only once the write is confirmed complete.</li>
+          <li>The update downloader's network connection and the self-install backend's version-file read weren't always closed after use.</li>
+          <li>A Wine program whose registry entry stored its install location, icon path, or uninstall command in an unexpected format could make the Wine scan, or an entire batch removal, fail outright and hide every other Wine program along with it.</li>
+          <li>install.sh only checked for GTK4 and libadwaita before installing; on some distributions (seen on Kubuntu) the separate GI-Cairo bridge package (python3-gi-cairo on Debian/Ubuntu) could be missing even though those checks passed, leaving the main package list silently blank with no error. The dependency check now also verifies that GI-Cairo actually works and names the missing package per distribution if it doesn't.</li>
+          <li>Re-running install.sh to reinstall or update deleted the current installation before checking whether the new download had actually succeeded; a failed download, truncated archive, or interrupted connection left PackWarden completely uninstalled with no way back. install.sh now downloads and verifies the new version first, replacing the current install only once it's fully ready, and automatically restoring the previous version if anything goes wrong. It also now stops cleanly when interrupted.</li>
+          <li>Removing a Lutris or GOG (Heroic) game only checked its install folder against a short list of known-critical directories before deleting it; a corrupted or tampered local record pointing anywhere else, including a different disk, could be deleted without any further check.</li>
+          <li>Heroic's icon cache accepted any URL scheme, including file://, from its own local cache file.</li>
+        </ul>
+        <p>Security:</p>
+        <ul>
+          <li>The internal command-existence check now passes the command name as a parameter instead of interpolating it into a shell string, closing a theoretical injection path for any future caller that passes a non-constant name.</li>
+        </ul>
+        <p>Performance:</p>
+        <ul>
+          <li>Scanning for unused programs re-listed the same few fixed directories once for every installed package instead of once per scan; on a system with hundreds of packages, this meant hundreds of redundant directory listings on every Unused Programs scan.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.15.3" date="2026-11-26">
       <description>
         <p>

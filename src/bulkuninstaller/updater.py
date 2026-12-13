@@ -36,6 +36,7 @@ import time
 import urllib.request
 
 from . import VERSION
+from .i18n import _
 
 SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -157,8 +158,10 @@ def _reconcile_install_and_backup(log) -> None:
 
     quarantine = f"{backup}.unrecognized-{int(time.time())}"
     log(
-        "Found a leftover update backup that doesn't look valid - moved "
-        f"it aside to {quarantine} instead of deleting it."
+        _(
+            "Found a leftover update backup that doesn't look valid - "
+            "moved it aside to {path} instead of deleting it."
+        ).format(path=quarantine)
     )
     os.rename(backup, quarantine)
 
@@ -305,8 +308,10 @@ def _download_and_install_locked(progress, log, cancelled) -> bool:
     actual_sha256 = digest.hexdigest()
     if actual_sha256 != expected_sha256:
         log(
-            f"Error: checksum mismatch (expected {expected_sha256[:12]}…, "
-            f"got {actual_sha256[:12]}…). Update aborted, nothing was installed."
+            _(
+                "Error: checksum mismatch (expected {expected}…, got "
+                "{actual}…). Update aborted, nothing was installed."
+            ).format(expected=expected_sha256[:12], actual=actual_sha256[:12])
         )
         os.unlink(tmp.name)
         return False
@@ -339,8 +344,10 @@ def _download_and_install_locked(progress, log, cancelled) -> bool:
             _activate_new_install(source_root)
         except Exception as exc:
             log(
-                f"Error while installing the update: {exc}. The previous "
-                "version was restored, nothing was lost."
+                _(
+                    "Error while installing the update: {error}. The "
+                    "previous version was restored, nothing was lost."
+                ).format(error=exc)
             )
             return False
     finally:

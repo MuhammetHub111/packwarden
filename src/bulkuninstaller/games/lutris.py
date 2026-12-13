@@ -27,9 +27,11 @@ kaynaktan doğrulandı ama gerçek bir oyunla canlı test edilemedi.
 import os
 import shutil
 import sqlite3
+import sys
 
 from ..backends.base import Backend, Package, RemoveResult
-from ._safety import is_critical
+from . import _launcher_manifests, _wineprefix
+from ._safety import is_safe_game_directory
 
 PGA_DB_PATH = "~/.local/share/lutris/pga.db"
 
@@ -88,6 +90,42 @@ def _dir_size(path: str) -> int:
     return total
 
 
+def _epic_extra_locations(directory: str) -> list[dict]:
+    """directory bir Wine öneği ise, içinde çalışan Epic Games
+    Launcher'ın KENDİ manifestlerinden (bkz. _launcher_manifests.py)
+    tespit edilen oyunları, Package.extra_locations biçiminde döner -
+    directory'nin kendi `size`'ını HİÇ etkilemez, sadece ek bilgi.
+
+    AYNI Wine öneği altında (ör. tek bir "Epic Games Store" Lutris
+    kaydı) birden fazla Epic oyunu bulunması NORMALDİR - hepsi ayrı
+    birer girdi olarak döner. Bozuk bir manifest/erişilemeyen bir
+    önek/tanınmayan bir sürücü harfi - hiçbiri bu taramayı çökertmez,
+    `resolve_epic_games()` bunların tümünü kendi içinde ele alır; ek
+    bir savunma katmanı olarak burada da tüm hatalar yutulur."""
+    if not _wineprefix.is_wine_prefix(directory):
+        return []
+    try:
+        epic_games = _launcher_manifests.resolve_epic_games(directory)
+    except Exception as exc:
+        print(
+            f"PackWarden: {directory!r} içindeki Epic manifestleri "
+            f"okunamadı ({exc}) - ek konum bilgisi atlanıyor.",
+            file=sys.stderr,
+        )
+        return []
+    return [
+        {
+            "name": game.display_name,
+            "path": game.host_path,
+            "exists": game.path_exists,
+            "classification": game.classification.value,
+            "reported_size": game.reported_size,
+            "source": "epic-manifest",
+        }
+        for game in epic_games
+    ]
+
+
 class LutrisGameBackend(Backend):
     id = "lutris"
     display_name = "Lutris"
@@ -109,7 +147,12 @@ class LutrisGameBackend(Backend):
                 ).fetchall()
             finally:
                 conn.close()
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            print(
+                f"PackWarden: Lutris veritabanı ({path}) okunamadı ({exc}) - "
+                f"Lutris oyun listesi bu taramada atlanıyor.",
+                file=sys.stderr,
+            )
             return []
 
         packages = []
@@ -118,12 +161,20 @@ class LutrisGameBackend(Backend):
                 continue
             size = 0
             install_date = None
+            install_path_missing = False
+            extra_locations: list[dict] = []
             if directory and os.path.isdir(directory):
                 size = _dir_size(directory)
                 try:
                     install_date = os.stat(directory).st_mtime
                 except OSError:
                     pass
+                extra_locations = _epic_extra_locations(directory)
+            elif directory:
+                # pga.db'de bir dizin KAYITLI ama diskte artık yok -
+                # taşınmış/silinmiş olabilir; size=0 "oyun yok" demek
+                # DEĞİLDİR, bu yüzden ayrı bir bayrakla işaretleniyor.
+                install_path_missing = True
             if service and service != "lutris":
                 publisher = f"{_SERVICE_NAMES.get(service, service)} (Lutris)"
             else:
@@ -144,6 +195,8 @@ class LutrisGameBackend(Backend):
                 icon_path=_lutris_icon_path(slug),
                 install_path=directory or "",
                 install_date=install_date,
+                install_path_missing=install_path_missing,
+                extra_locations=extra_locations,
             ))
         return packages
 
@@ -158,6 +211,10 @@ class LutrisGameBackend(Backend):
         try:
             conn = sqlite3.connect(path)
         except sqlite3.Error as exc:
+            print(
+                f"PackWarden: Lutris veritabanı ({path}) açılamadı ({exc}).",
+                file=sys.stderr,
+            )
             return RemoveResult(False, str(exc), failed_ids=ids)
 
         failed = []
@@ -171,13 +228,21 @@ class LutrisGameBackend(Backend):
                     directory = row[0] if row else None
                     # directory, pga.db'den geliyor — sıradan, korumasız
                     # bir SQLite dosyası, herhangi bir yerel süreç
-                    # tarafından değiştirilebilir. Kurcalanmışsa rmtree
-                    # çağırmadan önce reddet.
-                    if (
-                        directory and os.path.isdir(directory)
-                        and not is_critical(directory)
-                    ):
-                        shutil.rmtree(directory)
+                    # tarafından değiştirilebilir. Kurcalanmışsa (göreli,
+                    # bos, kritik bir kullanıcı klasörü ya da bir diskin
+                    # tam kökü) rmtree çağırmadan önce reddet - bkz.
+                    # _safety.py:is_safe_game_directory.
+                    if directory and os.path.isdir(directory):
+                        if is_safe_game_directory(directory):
+                            shutil.rmtree(directory)
+                        else:
+                            print(
+                                f"PackWarden: Lutris oyunu {row_id!r} için "
+                                f"kurulum dizini ({directory!r}) güvenlik "
+                                f"nedeniyle silinmedi - kayıt yalnızca "
+                                f"'kurulu değil' olarak işaretleniyor.",
+                                file=sys.stderr,
+                            )
                     conn.execute(
                         "UPDATE games SET installed = 0 WHERE id = ?", (row_id,)
                     )

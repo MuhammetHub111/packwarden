@@ -253,7 +253,37 @@ class PackageTableArea(Gtk.DrawingArea, Gtk.Scrollable):
             self.draw_text_cell(cr, x, y + top_h, w, h - top_h, bottom_text,
                                  align=align, dim=True)
 
-    def draw_icon_and_text_cell(self, cr, x, y, w, h, icon_ref, text, *, selected=False):
+    def _paint_pixbuf(self, cr, pixbuf, x, y, needs_recolor):
+        if needs_recolor:
+            # currentColor'a bağlı ikonlar (GTK'nin is_symbolic() ile
+            # tanıdıkları + Breeze'in kendi kuralıyla currentColor
+            # kullanan ama GTK'ye göre "sembolik" sayılmayanlar, bkz.
+            # _svg_uses_current_color) kendi dosyalarına gömülü, aktif
+            # MASAÜSTÜ ikon temasına göre sabit bir renkle geliyor —
+            # bu PackWarden'ın kendi açık/koyu ayarıyla hiç ilgili
+            # olmayabilir. Rengi görmezden gelip yalnızca şeklini
+            # (alfa kanalını) o anki metin rengiyle boyuyoruz.
+            # GTK4'ün Gdk'sinde GTK3'teki gdk_cairo_surface_create_from_pixbuf
+            # karşılığı yok — pixbuf'u normal şekilde kaynak olarak
+            # ayarlayıp o pattern'i maske olarak kullanıyoruz, böylece
+            # sadece alfa kanalı işe yarıyor, RGB'si hiç kullanılmıyor.
+            Gdk.cairo_set_source_pixbuf(cr, pixbuf, x, y)
+            mask_pattern = cr.get_source()
+            fg = self._fg_rgba()
+            cr.set_source_rgba(fg.red, fg.green, fg.blue, fg.alpha)
+            cr.mask(mask_pattern)
+        else:
+            Gdk.cairo_set_source_pixbuf(cr, pixbuf, x, y)
+            cr.paint()
+
+    def draw_icon_and_text_cell(self, cr, x, y, w, h, icon_ref, text, *,
+                                 selected=False, badges=None):
+        """badges: isteğe bağlı, sembolik ikon adlarından oluşan küçük bir
+        liste - hücrenin SAĞ kenarına, metinden ayrı olarak çizilir (ör.
+        "eksik kurulum yolu" uyarısı, "ek konum bulundu" bilgi rozeti).
+        Boş/None olduğunda (büyük çoğunluk satır) genişlik hesabı ve
+        çıktı ÖNCEKİ davranışla birebir aynı - hiçbir mevcut satır
+        etkilenmez."""
         if w <= 2:
             return
         cr.save()
@@ -278,36 +308,35 @@ class PackageTableArea(Gtk.DrawingArea, Gtk.Scrollable):
         if icon is not None:
             pixbuf, needs_recolor = icon
             icon_y = y + (h - ICON_SIZE) / 2
-            if needs_recolor:
-                # currentColor'a bağlı ikonlar (GTK'nin is_symbolic() ile
-                # tanıdıkları + Breeze'in kendi kuralıyla currentColor
-                # kullanan ama GTK'ye göre "sembolik" sayılmayanlar, bkz.
-                # _svg_uses_current_color) kendi dosyalarına gömülü, aktif
-                # MASAÜSTÜ ikon temasına göre sabit bir renkle geliyor —
-                # bu PackWarden'ın kendi açık/koyu ayarıyla hiç ilgili
-                # olmayabilir. Rengi görmezden gelip yalnızca şeklini
-                # (alfa kanalını) o anki metin rengiyle boyuyoruz.
-                # GTK4'ün Gdk'sinde GTK3'teki gdk_cairo_surface_create_from_pixbuf
-                # karşılığı yok — pixbuf'u normal şekilde kaynak olarak
-                # ayarlayıp o pattern'i maske olarak kullanıyoruz, böylece
-                # sadece alfa kanalı işe yarıyor, RGB'si hiç kullanılmıyor.
-                Gdk.cairo_set_source_pixbuf(cr, pixbuf, cursor, icon_y)
-                mask_pattern = cr.get_source()
-                fg = self._fg_rgba()
-                cr.set_source_rgba(fg.red, fg.green, fg.blue, fg.alpha)
-                cr.mask(mask_pattern)
-            else:
-                Gdk.cairo_set_source_pixbuf(cr, pixbuf, cursor, icon_y)
-                cr.paint()
+            self._paint_pixbuf(cr, pixbuf, cursor, icon_y, needs_recolor)
         cursor += ICON_SIZE + 12
 
-        remaining = max(x + w - cursor - CELL_PADDING, 0)
+        badges = badges or []
+        badge_size = 16
+        badge_gap = 4
+        badges_w = (
+            len(badges) * badge_size + max(len(badges) - 1, 0) * badge_gap
+            if badges else 0
+        )
+        badges_reserved = badges_w + (8 if badges else 0)  # metinle arasındaki boşluk
+
+        remaining = max(x + w - cursor - CELL_PADDING - badges_reserved, 0)
         layout = _make_layout(cr, text, remaining, bold=True)
         _tw, text_h = layout.get_pixel_size()
         fg = self._fg_rgba()
         cr.set_source_rgba(fg.red, fg.green, fg.blue, fg.alpha)
         cr.move_to(cursor, y + (h - text_h) / 2)
         PangoCairo.show_layout(cr, layout)
+
+        if badges:
+            bx = x + w - CELL_PADDING - badges_w
+            by = y + (h - badge_size) / 2
+            for icon_name in badges:
+                badge_icon = self._load_icon_pixbuf(icon_name, badge_size)
+                if badge_icon is not None:
+                    pixbuf, needs_recolor = badge_icon
+                    self._paint_pixbuf(cr, pixbuf, bx, by, needs_recolor)
+                bx += badge_size + badge_gap
         cr.restore()
 
     # ---------------- İkon önbelleği ----------------

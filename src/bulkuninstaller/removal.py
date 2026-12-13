@@ -149,6 +149,110 @@ class RemovalWindow(Adw.Window):
             pkg_expander.add_row(row)
         self._list_box.append(pkg_expander)
 
+        # Lutris/GOG(Heroic) kurulum klasörleri - bu ikisinin SABİT bir
+        # kütüphane kökü yok (kullanıcı herhangi bir diske/klasöre
+        # kurabilir), bu yüzden `is_safe_game_directory()`'nin "mutlak/
+        # kritik-değil/bağlama-noktası-değil" biçimsel kontrolleri TEK
+        # BAŞINA bu klasörün GERÇEKTEN bu oyuna ait olduğunu kanıtlamıyor
+        # - `~/Projelerim` ya da `~/Documents/Vergiler/2024` gibi oyunla
+        # hiç ilgisi olmayan bir yol da aynı kontrollerden geçer (canlı
+        # kanıtlandı). Bu yüzden `shutil.rmtree()` ile silinecek HER
+        # Lutris/GOG kurulum klasörü, burada tam yoluyla gösterilip
+        # AÇIKÇA (varsayılan İŞARETSİZ) onay istenmeden kaldırmaya hiç
+        # gönderilmiyor (bkz. _start()). Bu, lutris.py/heroic.py'deki
+        # MEVCUT `is_safe_game_directory()` kontrolünün YERİNE değil,
+        # ÜSTÜNE eklenen bir katman - o kontroller olduğu gibi kalıyor.
+        self._game_folder_checks: list[tuple[Gtk.CheckButton, object]] = []
+        game_pkgs = [
+            pkg for pkg in self._pkgs
+            if pkg.source in ("lutris", "heroic-gog", "lutris-epic") and pkg.install_path
+        ]
+        if game_pkgs:
+            folder_expander = Adw.ExpanderRow(
+                title=_("Game folders to delete"),
+                subtitle=_(
+                    "PackWarden cannot verify that these folders belong "
+                    "to the games. Leave a folder unchecked to keep that "
+                    "game installed."
+                ),
+            )
+            folder_expander.set_expanded(True)
+            for pkg in game_pkgs:
+                check = Gtk.CheckButton(valign=Gtk.Align.CENTER, active=False)
+                subtitle = pkg.install_path
+                if pkg.install_path_missing:
+                    # Diskin KESİNLİKLE bağlı olmadığını iddia etmiyoruz
+                    # (os.path.isdir() False dönmesinin tek sebebi bu
+                    # değil) - ama kullanıcıyı açıkça bilgilendiriyoruz.
+                    # Devam edilirse lutris.py:remove() zaten dosyaya hiç
+                    # dokunmadan sadece pga.db kaydını günceller - bu
+                    # metin SADECE mevcut davranışı anlatıyor, onu
+                    # DEĞİŞTİRMİYOR.
+                    subtitle = _(
+                        "The recorded install directory cannot currently "
+                        "be reached. The disk may not be connected, or "
+                        "the game may have been moved. If you continue, "
+                        "only the Lutris record will be removed — the "
+                        "game files will not be touched."
+                    )
+                row = Adw.ActionRow(
+                    title=pkg.name,
+                    subtitle=subtitle,
+                    activatable_widget=check,
+                )
+                if pkg.install_path_missing:
+                    warn = Gtk.Image(icon_name="dialog-warning-symbolic")
+                    warn.add_css_class("warning")
+                    row.add_prefix(warn)
+                # Adw.ActionRow'un subtitle'ı tek satıra kırpılıyor
+                # (ellipsize) - derin/uzun bir kurulum yolu (ör. başka
+                # bir diskte çok katmanlı) görsel olarak kesilebilir;
+                # araç ipucu, kesilmiş olsa bile tam yolu her zaman
+                # okunabilir tutuyor. install_path_missing durumunda da
+                # gerçek kayıtlı yol (bulunamasa bile) burada kalıyor.
+                row.set_tooltip_text(pkg.install_path)
+                row.add_prefix(check)
+                folder_expander.add_row(row)
+                self._game_folder_checks.append((check, pkg))
+            self._list_box.append(folder_expander)
+
+        # Wine içinde çalışan Epic Games Launcher'ın KENDİ manifestlerinden
+        # tespit edilen ek oyun konumları (bkz. games/lutris.py ve
+        # games/_launcher_manifests.py) - SADECE bilgilendirme. Hiçbir
+        # onay kutusu YOK, `self._game_folder_checks`'e HİÇ eklenmiyor -
+        # bu yüzden _start()'ın okuduğu silme hedefleri listesine asla
+        # giremezler, kullanıcı ne yaparsa yapsın.
+        extra_location_pkgs = [pkg for pkg in self._pkgs if pkg.extra_locations]
+        if extra_location_pkgs:
+            extra_expander = Adw.ExpanderRow(
+                title=_("Additional game locations detected"),
+                subtitle=_(
+                    "These extra game locations are not removed by this "
+                    "removal."
+                ),
+            )
+            extra_expander.set_expanded(True)
+            info_icon = Gtk.Image(icon_name="dialog-information-symbolic")
+            extra_expander.add_prefix(info_icon)
+            for pkg in extra_location_pkgs:
+                for loc in pkg.extra_locations:
+                    reported = loc.get("reported_size")
+                    size_text = format_size(reported) if reported else "—"
+                    row = Adw.ActionRow(
+                        title=loc.get("name", ""),
+                        subtitle=loc.get("path", ""),
+                    )
+                    # Aynı sebep: uzun/derin bir ek konum yolu kesilse bile
+                    # araç ipucu tam yolu her zaman okunabilir tutuyor.
+                    row.set_tooltip_text(loc.get("path", ""))
+                    size_label = Gtk.Label(
+                        label=size_text, css_classes=["numeric", "dim-label"],
+                        valign=Gtk.Align.CENTER,
+                    )
+                    row.add_suffix(size_label)
+                    extra_expander.add_row(row)
+            self._list_box.append(extra_expander)
+
         # Alt bölüm: kalıntı kategorileri (tarama bitince dolar)
         self._scan_row = Adw.ActionRow(title=_("Scanning leftovers…"))
         self._scan_row.add_prefix(Gtk.Spinner(spinning=True))
@@ -278,6 +382,16 @@ class RemovalWindow(Adw.Window):
     def _selected_leftovers(self):
         return [item for check, item in self._checks if check.get_active()]
 
+    def _confirmed_game_folder_keys(self) -> set[tuple[str, str]]:
+        """Kullanıcının AÇIKÇA işaretlediği Lutris/GOG oyunlarının
+        (source, id) anahtarları - işaretlenmeyenler kaldırmaya hiç
+        gönderilmeyecek (bkz. _start())."""
+        return {
+            (pkg.source, pkg.id)
+            for check, pkg in self._game_folder_checks
+            if check.get_active()
+        }
+
     def _on_select_all(self, check):
         active = check.get_active()
         for row_check, _item in self._checks:
@@ -384,8 +498,26 @@ class RemovalWindow(Adw.Window):
         self._set_busy(True)
         checked = self._selected_leftovers()
 
+        # Onay kutuları (GTK widget'ları) sadece ANA thread'de okunabilir -
+        # bu yüzden burada, worker() başlamadan ÖNCE okunuyor; worker()
+        # kendisi sadece düz Python veri (küme/liste) kullanıyor.
+        needs_confirmation = {
+            (pkg.source, pkg.id) for _check, pkg in self._game_folder_checks
+        }
+        confirmed = self._confirmed_game_folder_keys()
+        unconfirmed_keys = needs_confirmation - confirmed
+        unconfirmed_game_names = [
+            pkg.name for pkg in self._pkgs
+            if (pkg.source, pkg.id) in unconfirmed_keys
+        ]
+
         groups: dict[str, list[str]] = {}
         for pkg in self._pkgs:
+            # Kullanıcı bu oyunun kurulum klasörünü AÇIKÇA onaylamadı -
+            # backend.remove()'a hiç gönderilmiyor; ne klasörüne ne
+            # veritabanı kaydına dokunulmuyor (bkz. yukarıdaki yorum).
+            if (pkg.source, pkg.id) in unconfirmed_keys:
+                continue
             groups.setdefault(pkg.source, []).append(pkg.id)
 
         removes_flatpak = any(pkg.source == "flatpak" for pkg in self._pkgs)
@@ -435,6 +567,9 @@ class RemovalWindow(Adw.Window):
             closed_running = [
                 pkg.name for pkg in self._pkgs
                 if pkg.source != "packwarden"
+                # Onaylanmayan bir oyun hiç kaldırılmıyor - çalışan
+                # sürecini kapatmaya çalışmak da yanlış/gereksiz olurdu.
+                and (pkg.source, pkg.id) not in unconfirmed_keys
                 and usage.close_running(pkg, self._main._launcher_map)
             ]
 
@@ -446,9 +581,27 @@ class RemovalWindow(Adw.Window):
             # ona ait kalıntıları hiç temizlemez ve pencereyi/listeyi
             # güncellemeden bırakırdı (canlı: RemoveResult.cancelled
             # yalnızca kendi backend'i için anlamlıdır, bkz. backends/base.py).
+            #
+            # BAŞARI artık backend'in TÜMÜ-VEYA-HİÇ `result.ok`'una göre
+            # DEĞİL, her id'nin `result.failed_ids`'te olup olmadığına
+            # bakılarak AYRI AYRI belirleniyor. Wine/Lutris/Heroic gibi
+            # id başına döngü çalıştıran backend'ler, 3 programdan 1'i
+            # başarısız olunca TÜM çağrı için `ok=False` döndürüyor ama
+            # `failed_ids`'te SADECE gerçekten başarısız olanı listeliyor
+            # (bkz. backends/wine.py, games/lutris.py, games/heroic.py:
+            # hepsi `failed.append(...)` ile id başına topluyor). Eskiden
+            # tek başına `result.ok`'a bakıldığı için GERÇEKTEN silinen
+            # diğer 2 program da yanlışlıkla "kaldırılmadı" sayılıyor,
+            # kalıntıları hiç temizlenmiyordu. Tek-komutlu backend'ler
+            # (pacman/apt/dnf/zypper/flatpak/snap/...) zaten `failed_ids`'i
+            # ya HİÇ (başarıda, `RemoveResult(True, output)`) ya TAMAMEN
+            # (hatada, `failed_ids=ids`) dolduruyor (bkz. backends/base.py:
+            # Backend.remove()) - bu yüzden bu değişiklik onların mevcut
+            # davranışını hiç DEĞİŞTİRMİYOR, sadece granüler backend'lerin
+            # zaten tuttuğu ama kullanılmayan bilgiyi artık kullanıyor.
             errors = []
             cancelled_backend_ids: set[str] = set()
-            succeeded_backend_ids: set[str] = set()
+            succeeded_keys: set[tuple[str, str]] = set()
             for backend in self._main._backends:
                 ids = groups.get(backend.id)
                 if not ids:
@@ -463,19 +616,30 @@ class RemovalWindow(Adw.Window):
                     ]
                     tail = "\n".join(lines[-8:]) if lines else _("No further details")
                     errors.append(f"{backend.display_name}:\n{tail}")
-                else:
-                    succeeded_backend_ids.add(backend.id)
+                failed_set = set(result.failed_ids)
+                succeeded_keys.update(
+                    (backend.id, pkg_id) for pkg_id in ids
+                    if pkg_id not in failed_set
+                )
 
+            # Onaylanmayan bir oyun zaten `groups`'a hiç eklenmediği için
+            # (bkz. _start() başındaki unconfirmed_keys döngüsü) ASLA
+            # `ids` içinde yer almaz, dolayısıyla `succeeded_keys`'e de
+            # hiçbir zaman giremez - ayrı bir filtreye gerek kalmadı.
             succeeded_pkgs = [
-                pkg for pkg in self._pkgs if pkg.source in succeeded_backend_ids
+                pkg for pkg in self._pkgs
+                if (pkg.source, pkg.id) in succeeded_keys
             ]
             removed_count = len(succeeded_pkgs)
             cancelled_count = sum(
-                1 for pkg in self._pkgs if pkg.source in cancelled_backend_ids
+                1 for pkg in self._pkgs
+                if pkg.source in cancelled_backend_ids
+                and (pkg.source, pkg.id) not in unconfirmed_keys
             )
 
             leftovers_to_remove = []
             leftover_errors = []
+            unbacked_up_count = 0
             if checked:
                 # Tam başarıda (her şey kaldırıldı) kullanıcının işaretlediği
                 # kalıntılar zaten doğru kümedir - gereksiz bir yeniden
@@ -488,12 +652,15 @@ class RemovalWindow(Adw.Window):
                     leftovers_to_remove = _filter_leftovers_to_packages(
                         checked, succeeded_pkgs
                     )
+
                 if leftovers_to_remove:
                     leftover_errors = remove_leftovers(leftovers_to_remove)
             cleaned_count = len(leftovers_to_remove) - len(leftover_errors)
 
             affected_flatpak_apps = set()
-            if removes_flatpak and "flatpak" in succeeded_backend_ids:
+            if removes_flatpak and any(
+                source == "flatpak" for source, _pkg_id in succeeded_keys
+            ):
                 _clean_unused_flatpak_data()
                 after_flatpak = _installed_flatpak_ids()
                 # Kendi kaldırdığımız paketler zaten "eksik" olacak — asıl
@@ -507,7 +674,8 @@ class RemovalWindow(Adw.Window):
                 self._on_done,
                 errors, leftover_errors, removed_count, cancelled_count,
                 backup_path, cleaned_count,
-                closed_running, affected_flatpak_apps,
+                closed_running, unbacked_up_count, unconfirmed_game_names,
+                affected_flatpak_apps,
             )
 
         threading.Thread(target=worker, daemon=True).start()
@@ -524,7 +692,8 @@ class RemovalWindow(Adw.Window):
 
     def _on_done(
         self, errors, leftover_errors, removed_count, cancelled_count,
-        backup_path, cleaned, closed_running=(), affected_flatpak_apps=(),
+        backup_path, cleaned, closed_running=(), unbacked_up_count=0,
+        unconfirmed_game_names=(), affected_flatpak_apps=(),
     ):
         self._set_busy(False)
 
@@ -538,6 +707,28 @@ class RemovalWindow(Adw.Window):
             self._main._toast_overlay.add_toast(
                 Adw.Toast(title=_("Backup saved: {path}").format(path=backup_path))
             )
+        if unbacked_up_count:
+            # "Backup saved" toast'ı TEK BAŞINA tam başarı ima eder -
+            # bazı kalıntılar arşive hiç giremediyse bu AYRI, açık bir
+            # bildirimle belirtilmeli; bu öğeler GÜVENLİK gereği zaten
+            # silinmedi (bkz. worker()'daki failed_leftovers filtresi).
+            self._main._toast_overlay.add_toast(Adw.Toast(
+                title=_(
+                    "{count} leftover item(s) could not be fully backed "
+                    "up and were kept, not removed"
+                ).format(count=unbacked_up_count)
+            ))
+        if unconfirmed_game_names:
+            # Kullanıcı bu oyun(lar)ın kurulum klasörü onayını vermedi -
+            # ne klasöre ne veritabanı kaydına dokunulmadı; bu, bir HATA
+            # değil, bilinçli bir atlama olduğu için ayrı, nötr bir
+            # bildirimle belirtiliyor (errors listesine eklenmiyor).
+            self._main._toast_overlay.add_toast(Adw.Toast(
+                title=_(
+                    "{count} game folder(s) were not removed — "
+                    "confirmation was not given"
+                ).format(count=len(unconfirmed_game_names))
+            ))
 
         if errors or leftover_errors:
             # Paket kaldırma hatası ile kalıntı silme hatası AYRI başlıklarla
@@ -556,12 +747,16 @@ class RemovalWindow(Adw.Window):
             dialog.present(self._main)
         elif removed_count == 0:
             # Hiçbir backend hata vermedi ama hiçbir şey de kaldırılamadı -
-            # tek açıklama, en az birinin yetkilendirmesinin iptal
-            # edilmesidir (errors boşken removed_count==0 olmasının tek yolu
-            # bu, bkz. worker() döngüsü).
-            self._main._toast_overlay.add_toast(
-                Adw.Toast(title=_("Authorization was cancelled"))
-            )
+            # eskiden tek açıklama en az birinin yetkilendirmesinin iptal
+            # edilmesiydi; artık BİR DİĞER olasılık da kullanıcının
+            # Lutris/GOG oyun klasörü onaylarının TAMAMINI boş bırakmış
+            # olması - bu durum zaten yukarıda unconfirmed_game_names
+            # toast'ıyla doğru şekilde bildirildi, burada YANLIŞ bir
+            # "yetkilendirme iptal edildi" mesajı gösterilmemeli.
+            if cancelled_count:
+                self._main._toast_overlay.add_toast(
+                    Adw.Toast(title=_("Authorization was cancelled"))
+                )
         elif affected_flatpak_apps:
             dialog = Adw.AlertDialog(
                 heading=_("Installed apps were affected"),

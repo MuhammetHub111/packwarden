@@ -56,18 +56,170 @@ else
     exit 1
 fi
 
-if ! python3 -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('Adw','1')" 2>/dev/null; then
-    echo "Error: Python 3 with GTK4 and libadwaita (PyGObject) is required." >&2
+if ! python3 -c "
+import gi
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+import cairo
+from gi.repository import PangoCairo
+PangoCairo.create_layout(cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)))
+" 2>/dev/null; then
+    echo "Error: Python 3 with GTK4, libadwaita and the GI-Cairo bridge (PyGObject) is required." >&2
     echo "Install it with your package manager, for example:" >&2
     echo "  Arch:   sudo pacman -S python-gobject gtk4 libadwaita" >&2
-    echo "  Debian: sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1" >&2
+    echo "  Debian: sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1" >&2
     echo "  Fedora: sudo dnf install python3-gobject gtk4 libadwaita" >&2
     exit 1
 fi
 
-rm -rf "$DIR"
-mkdir -p "$DIR" "$BIN" "$APPS"
-$GET "$REPO/archive/refs/heads/main.tar.gz" | tar -xz -C "$DIR" --strip-components=1
+mkdir -p "$BIN" "$APPS"
+
+# ---- Guvenli yeniden kurulum: staging + geri-alma ----
+# Mevcut kurulum, yeni surum TAMAMEN inip dogrulanip hazir olana kadar
+# SILINMEZ - src/bulkuninstaller/updater.py'nin _activate_new_install()'i
+# ile ayni ilke: ayni dosya sisteminde bir yedege tasi, yeniyi yerine
+# koy, herhangi bir adim basarisiz olursa eskiyi geri yukle. Eskiden
+# (bu korumalar olmadan) `rm -rf "$DIR"` indirmeden ONCE calisiyordu -
+# indirme/dogrulama/cikarmanin HERHANGI bir adiminda olusan bir hata,
+# mevcut kurulumu geri getirilemez sekilde siliyordu.
+PARENT="$(dirname "$DIR")"
+mkdir -p "$PARENT"
+if [ ! -w "$PARENT" ]; then
+    echo "Error: no write permission on $PARENT - aborting before touching the existing install." >&2
+    exit 1
+fi
+
+TMP_ARCHIVE=""
+STAGE_DIR=""
+BACKUP_DIR=""
+
+cleanup() {
+    # BACKUP_DIR KASITLI OLARAK burada temizlenmiyor - bu, eski
+    # kurulumun GUVENLI KOPYASI; yalnizca devreye alma TAMAMEN basarili
+    # olduktan SONRA, asagidaki acik satirla silinir. Ctrl+C/HUP/TERM
+    # ne zaman gelirse gelsin, bu fonksiyon yedegi ASLA silmemeli.
+    [ -n "$TMP_ARCHIVE" ] && [ -f "$TMP_ARCHIVE" ] && rm -f "$TMP_ARCHIVE"
+    [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ] && rm -rf "$STAGE_DIR"
+    # Bu fonksiyonun kendi test ifadelerinin (ornegin degiskenler zaten
+    # bosken [ -n "$STAGE_DIR" ]'in false donmesi) dönüş değeri, EXIT
+    # trap'i uzerinden script'in GERCEK cikis kodunun UZERINE yazardi -
+    # basarili bir kurulum bile yanlislikla exit 1 ile bitebilirdi.
+    # cleanup() HER ZAMAN 0 donmeli, script'in kendi exit kodu gecerli
+    # kalsin.
+    return 0
+}
+# EXIT ile sinyal trap'leri KASITLI OLARAK ayrildi: sadece EXIT icin
+# trap kurulsaydi, HUP/INT/TERM `cleanup`'i calistirip script'i
+# SONLANDIRMADAN akisa devam ettirirdi (POSIX trap'in "exit" icermeyen
+# bir sinyal gorevi, kabugu kendiliginden sonlandirmaz" kurali - canli
+# dogrulandi). Her sinyal kendi `exit N`'ini acikca cagiriyor; bu da
+# EXIT trap'ini TEKRAR tetikler (cleanup() iki kez calisir) - zararsiz,
+# cleanup() tamamen idempotent (bkz. asagidaki govdesi).
+trap cleanup EXIT
+trap 'cleanup; exit 129' HUP
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+TMP_ARCHIVE="$(mktemp "$PARENT/packwarden-download.XXXXXX")" || {
+    echo "Error: could not create a temporary file in $PARENT." >&2
+    exit 1
+}
+
+echo "Downloading update..."
+if ! $GET "$REPO/archive/refs/heads/main.tar.gz" > "$TMP_ARCHIVE"; then
+    echo "Error: download failed. Your existing installation (if any) was not touched." >&2
+    exit 1
+fi
+if [ ! -s "$TMP_ARCHIVE" ]; then
+    echo "Error: downloaded file is empty. Your existing installation (if any) was not touched." >&2
+    exit 1
+fi
+
+echo "Verifying archive..."
+LISTING="$(mktemp "$PARENT/packwarden-listing.XXXXXX")" || {
+    echo "Error: could not create a temporary file in $PARENT." >&2
+    exit 1
+}
+if ! tar -tzf "$TMP_ARCHIVE" > "$LISTING" 2>/dev/null; then
+    rm -f "$LISTING"
+    echo "Error: downloaded archive is corrupt or not a valid tar.gz file. Your existing installation (if any) was not touched." >&2
+    exit 1
+fi
+if [ ! -s "$LISTING" ]; then
+    rm -f "$LISTING"
+    echo "Error: downloaded archive is empty. Your existing installation (if any) was not touched." >&2
+    exit 1
+fi
+rm -f "$LISTING"
+
+STAGE_DIR="$(mktemp -d "$PARENT/packwarden-staging.XXXXXX")" || {
+    echo "Error: could not create a staging directory in $PARENT." >&2
+    exit 1
+}
+
+echo "Extracting..."
+if ! tar -xz -C "$STAGE_DIR" --strip-components=1 -f "$TMP_ARCHIVE"; then
+    echo "Error: could not extract the archive. Your existing installation (if any) was not touched." >&2
+    exit 1
+fi
+
+if [ ! -f "$STAGE_DIR/install.sh" ] || [ ! -d "$STAGE_DIR/src/bulkuninstaller" ]; then
+    echo "Error: the downloaded archive doesn't look like a valid PackWarden install. Your existing installation (if any) was not touched." >&2
+    exit 1
+fi
+
+rm -f "$TMP_ARCHIVE"
+TMP_ARCHIVE=""
+
+echo "Installing..."
+# DIR bir dizin, duz dosya veya (bozuk olabilecek) bir sembolik bag
+# olabilir - hangisi olursa olsun HEDEFINI TAKIP ETMEDEN kendisini
+# (ayni ust dizinde, dolayisiyla atomik bir `mv`yle) kenara aliyoruz.
+if [ -e "$DIR" ] || [ -L "$DIR" ]; then
+    # Yedek adi `$$` (surec PID'i) ile degil, mktemp ile uretiliyor -
+    # PID'ler zaman icinde yeniden kullanilir; `$DIR.old-$$` onceden
+    # (ornegin daha once BASARISIZ bir rollback'ten kasitlia KORUNMUS
+    # bir yedekten) var olabilirdi ve `rm -rf` ile SESSIZCE silinebilirdi
+    # - canli izole bir problayla kanitlandi. mktemp -d BENZERSIZ bir ad
+    # garanti eder, hicbir onceden var olan dosya/dizine ASLA dokunmaz.
+    BACKUP_DIR="$(mktemp -d "$PARENT/packwarden-backup.XXXXXX")" || {
+        echo "Error: could not create a unique backup location in $PARENT. Your existing installation was not touched." >&2
+        exit 1
+    }
+    # mktemp -d BOS bir dizin olusturur - $DIR'in KENDISI o konuma
+    # tasinacagi icin once bu bos dizin kaldirilir (rmdir: sadece
+    # GERCEKTEN bos ise basarili olur, boylece mktemp'in olusturdugu
+    # disinda bir seyin yanlislikla silinmesi mumkun degildir).
+    if ! rmdir "$BACKUP_DIR" 2>/dev/null; then
+        echo "Error: could not prepare the backup location. Your existing installation was not touched." >&2
+        exit 1
+    fi
+    if ! mv "$DIR" "$BACKUP_DIR" 2>/dev/null; then
+        echo "Error: could not move the existing installation aside. Your existing installation was not touched." >&2
+        exit 1
+    fi
+fi
+
+if ! mv "$STAGE_DIR" "$DIR" 2>/dev/null; then
+    echo "Error: could not move the new installation into place." >&2
+    if [ -n "$BACKUP_DIR" ]; then
+        if mv "$BACKUP_DIR" "$DIR" 2>/dev/null; then
+            echo "Your previous installation was restored - nothing was lost." >&2
+            BACKUP_DIR=""
+        else
+            echo "Error: could not restore the previous installation either." >&2
+            echo "It is safely kept at: $BACKUP_DIR" >&2
+            echo "Restore it yourself with: mv \"$BACKUP_DIR\" \"$DIR\"" >&2
+        fi
+    fi
+    exit 1
+fi
+STAGE_DIR=""
+
+if [ -n "$BACKUP_DIR" ]; then
+    rm -rf "$BACKUP_DIR"
+    BACKUP_DIR=""
+fi
 
 cat > "$BIN/packwarden" << LAUNCHER
 #!/bin/sh
@@ -134,6 +286,16 @@ WantedBy=default.target
 SERVICE
 command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload 2>/dev/null || true
 
+# data/io.github.muhammethub111.PackWarden.desktop (repodaki referans/
+# paketleme kopyası) burada KASITLI olarak yeniden üretiliyor, kopyalanmıyor:
+# o dosya Icon= için bir simge TEMASI adı kullanıyor (Flathub/dağıtım
+# paketleyicisi gibi ikonu hicolor temasına ayrıca kuran yöntemler için
+# doğru), ama bu kurulum yöntemi (~/.local altına, tema kaydı olmadan)
+# öyle bir adım atmıyor - bu yüzden Icon= burada mutlak SVG yoluna,
+# Exec= de PATH'e güvenmeden $BIN'in mutlak yoluna ayarlanıyor. Diğer
+# TÜM alanlar (Comment/Categories/Keywords) iki dosya arasında birebir
+# aynı tutuluyor - önceden "packages" vs "applications" gibi küçük,
+# amaçsız bir metin farkı vardı.
 cat > "$APPS/io.github.muhammethub111.PackWarden.desktop" << DESKTOP
 [Desktop Entry]
 Type=Application

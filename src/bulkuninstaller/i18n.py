@@ -47,6 +47,13 @@ TR = {
     "or skipped separately":
         "Her durumda paketle birlikte silinir - ayrıca yedeklenemez veya "
         "atlanamaz",
+    "Game folders to delete": "Silinecek oyun klasörleri",
+    "PackWarden cannot verify that these folders belong "
+    "to the games. Leave a folder unchecked to keep that "
+    "game installed.":
+        "PackWarden bu klasörlerin gerçekten bu oyunlara ait olduğunu "
+        "doğrulayamaz. Bir oyunu kurulu tutmak istiyorsan, ilgili "
+        "klasörü işaretlemeden bırak.",
     "not included in the backup": "yedeğe dahil edilmez",
     "Update from where you installed PackWarden":
         "PackWarden'ı kurduğun yerden güncelle",
@@ -57,11 +64,47 @@ TR = {
         "Bu kopya PackWarden'ın kendi kurulum betiğiyle kurulmadı, bu "
         "yüzden yerleşik güncelleyici onu güncelleyemez. Bunun yerine "
         "Flatpak'ı, paket yöneticini veya yazılım merkezini kullan.",
+    "Found an interrupted update - restoring the previous version…":
+        "Yarıda kalmış bir güncelleme bulundu - önceki sürüm geri "
+        "yükleniyor…",
+    "Found a leftover update backup that doesn't look valid - "
+    "moved it aside to {path} instead of deleting it.":
+        "Geçerli görünmeyen, önceki bir güncellemeden kalma bir yedek "
+        "bulundu - silmek yerine {path} konumuna taşındı.",
+    "An update is already in progress.": "Zaten sürmekte olan bir güncelleme var.",
+    "Could not reach GitHub to check the latest release.":
+        "En son sürümü denetlemek için GitHub'a ulaşılamadı.",
+    "Error: release metadata is incomplete.": "Hata: sürüm bilgisi eksik.",
+    "Fetching checksum…": "Sağlama toplamı alınıyor…",
+    "Error: no checksum published for this release — refusing to install.":
+        "Hata: bu sürüm için yayınlanmış bir sağlama toplamı yok - "
+        "kurulum reddediliyor.",
+    "Verifying checksum…": "Sağlama toplamı doğrulanıyor…",
+    "Error: checksum mismatch (expected {expected}…, got "
+    "{actual}…). Update aborted, nothing was installed.":
+        "Hata: sağlama toplamı uyuşmuyor (beklenen {expected}…, alınan "
+        "{actual}…). Güncelleme iptal edildi, hiçbir şey kurulmadı.",
+    "Checksum OK.": "Sağlama toplamı doğru.",
+    "Error while installing the update: {error}. The previous "
+    "version was restored, nothing was lost.":
+        "Güncelleme kurulurken hata oluştu: {error}. Önceki sürüm geri "
+        "yüklendi, hiçbir şey kaybolmadı.",
     "Closed {count} running app(s) before removal":
         "Kaldırmadan önce {count} çalışan uygulama kapatıldı",
     "Backup failed — nothing was removed":
         "Yedek oluşturulamadı — hiçbir şey kaldırılmadı",
     "Backup saved: {path}": "Yedek kaydedildi: {path}",
+    "{count} game folder(s) were not removed — confirmation was not given":
+        "{count} oyun klasörü kaldırılmadı — onay verilmedi",
+    "pkexec is not installed. Install a polkit authentication "
+    "agent to remove packages that require administrator "
+    "privileges.":
+        "pkexec kurulu değil. Yönetici izni gerektiren paketleri "
+        "kaldırmak için bir polkit kimlik doğrulama aracısı kur.",
+    "{count} leftover item(s) could not be fully backed up and were kept, "
+    "not removed":
+        "{count} kalıntı öğesi tam olarak yedeklenemediği için silinmeden "
+        "korundu",
     "No leftover files found": "Kalıntı dosya bulunamadı",
     "Moved {count} leftover items to Trash": "{count} kalıntı çöp kutusuna taşındı",
     "Permanently deleted {count} leftover items": "{count} kalıntı kalıcı olarak silindi",
@@ -151,6 +194,39 @@ TR = {
     "Copy package ID": "Paket kimliğini kopyala",
     "Delete leftover files…": "Kalıntı dosyalarını sil…",
     "Properties": "Özellikler",
+    "The recorded install directory was not found. The game "
+    "may have been moved or deleted.":
+        "Kayıtlı kurulum dizini bulunamadı. Oyun taşınmış veya "
+        "silinmiş olabilir.",
+    "Additional game locations detected": "Ek oyun konumları bulundu",
+    "Path": "Yol",
+    "Reported size": "Bildirilen boyut",
+    "This information comes from the Epic Games Launcher "
+    "manifest, not a real disk scan.":
+        "Bu bilgi Epic Games Launcher manifestinden alınmıştır, "
+        "gerçek bir disk taraması değildir.",
+    "These extra game locations are not removed by this removal.":
+        "Bu ek oyun konumları Lutris kaldırma işlemiyle silinmez.",
+    "Reported size (from Epic Games Launcher, not measured)":
+        "Bildirilen boyut (Epic Games Launcher'dan, ölçülmedi)",
+    "Detected through the Wine prefix of the Lutris entry "
+    "\"{name}\" (Epic Games Launcher manifest).":
+        "\"{name}\" Lutris kaydının Wine öneği üzerinden tespit edildi "
+        "(Epic Games Launcher manifesti).",
+    "Removing Epic games detected through a Lutris Wine "
+    "prefix is not supported yet. Remove the Lutris entry "
+    "itself if you want to clean up its Wine prefix.":
+        "Lutris Wine öneği üzerinden tespit edilen Epic oyunlarının "
+        "kaldırılması henüz desteklenmiyor. Wine öneğini temizlemek "
+        "istiyorsan Lutris kaydının kendisini kaldır.",
+    "The recorded install directory cannot currently be reached. "
+    "The disk may not be connected, or the game may have been "
+    "moved. If you continue, only the Lutris record will be "
+    "removed — the game files will not be touched.":
+        "Kayıtlı kurulum dizinine şu anda ulaşılamıyor. Disk bağlı "
+        "olmayabilir veya oyun taşınmış olabilir. Devam edilirse "
+        "yalnızca Lutris kaydı kaldırılacak; oyun dosyalarına "
+        "dokunulmayacak.",
     "{name} has no launchable window": "{name} çalıştırılabilir pencereye sahip değil",
     "Selected apps have no launchable window":
         "Seçilen uygulamaların çalıştırılabilir penceresi yok",

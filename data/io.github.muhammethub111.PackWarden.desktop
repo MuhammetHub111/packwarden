@@ -1,10 +1,16 @@
+# Referans/paketleme kopyası (Flathub/dağıtım paketleyicileri için) -
+# install.sh (curl|sh) kurulumu BUNU hiç kullanmıyor, kendi eşdeğerini
+# üretiyor (bkz. install.sh'teki heredoc yorumu) çünkü o kurulum
+# yöntemi ikonu bir simge TEMASINA kaydetmiyor, mutlak bir SVG yolu
+# kullanıyor - Exec=/Icon= bu nedenle KASITLI olarak farklı; diğer
+# tüm alanlar iki kopya arasında birebir aynı tutuluyor.
 [Desktop Entry]
 Type=Application
 Name=PackWarden
-Comment=Uninstall packages in bulk from every package manager
+Comment=Uninstall applications in bulk from every package manager
 Comment[tr]=Tüm paket yöneticilerinden uygulamaları toplu kaldırın
 Exec=packwarden
 Icon=io.github.muhammethub111.PackWarden
 Terminal=false
-Categories=System;Utility;PackageManager;
+Categories=System;Utility;
 Keywords=uninstall;remove;package;bulk;cleaner;kaldır;

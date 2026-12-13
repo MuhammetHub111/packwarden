@@ -1116,9 +1116,16 @@ class UnusedAppsWindow(Adw.Window):
         # DEV_BUILD açıkken oyunlar zaten ana listeye (self._main._items)
         # dahil ediliyor (bkz. window.py:refresh) — burada ayrıca
         # taranmıyor, yoksa iki kez sayılır.
+        #
+        # Kaldırmayı desteklemeyen bir kaynaktan (ör. games/
+        # lutris_epic.py) gelen paketler burada ADAY bile sayılmıyor -
+        # "kullanılmamış" diye gösterilip sonra kaldırılamayan bir öğe
+        # kafa karıştırıcı olurdu, ayrıca bu paketler için zaten
+        # anlamlı bir "kullanım" sinyali (çalıştırma/izleme) yok.
         packages = [
             item.pkg for item in self._main._items
             if self._main._is_app(item.pkg)
+            and self._main._is_removable(item.pkg)
         ]
         launcher_map = self._main._launcher_map
 
@@ -1514,6 +1521,13 @@ class UnusedAppsWindow(Adw.Window):
 
     def _on_remove_clicked(self, *_args):
         selected = self._selected_packages()
+        if not selected:
+            return
+        # İkinci savunma katmanı - _scan() zaten kaldırmayı desteklemeyen
+        # paketleri aday listesinden çıkarıyor, ama bu süzgeç burada da
+        # bağımsız olarak tekrarlanıyor (bkz. window.py:_ctx_uninstall
+        # ile aynı gerekçe).
+        selected = [pkg for pkg in selected if self._main._is_removable(pkg)]
         if not selected:
             return
         items = [_Item(pkg) for pkg in selected]

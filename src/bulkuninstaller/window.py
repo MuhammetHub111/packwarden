@@ -540,8 +540,20 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _draw_name_cell(self, table, cr, _col, item, x, y, w, h, selected):
         pkg = item.pkg
+        # "Ad" sütunu her zaman görünür (diğerleri sağ tıkla kapatılabilir)
+        # - bu yüzden iki küçük, isteğe bağlı rozet BURADA çiziliyor: biri
+        # kayıtlı kurulum yolunun artık diskte olmadığını (uyarı), diğeri
+        # Wine önekinin içinde Epic manifestlerinden ek oyun konumu
+        # bulunduğunu (bilgi) gösteriyor. Hiçbiri yoksa (satırların
+        # büyük çoğunluğu) badges=[] ile ÖNCEKİ çizimle birebir aynı.
+        badges = []
+        if pkg.install_path_missing:
+            badges.append("dialog-warning-symbolic")
+        if pkg.extra_locations:
+            badges.append("dialog-information-symbolic")
         table.draw_icon_and_text_cell(
-            cr, x, y, w, h, self._icon_name_for(pkg), pkg.name, selected=selected
+            cr, x, y, w, h, self._icon_name_for(pkg), pkg.name,
+            selected=selected, badges=badges,
         )
 
     def _draw_version_cell(self, table, cr, col, item, x, y, w, h, _selected):
@@ -643,7 +655,34 @@ class MainWindow(Adw.ApplicationWindow):
         if not items or self._busy:
             return
         self._context_item = items[0]
+        # Seçimde kaldırmayı DESTEKLEMEYEN bir kaynaktan (ör.
+        # games/lutris_epic.py) paket varsa "Kaldır" eylemi (menüdeki
+        # TEK giriş noktası - bu uygulamada ayrı bir araç çubuğu/kısayol
+        # yok) tamamen devre dışı bırakılır - Gio.SimpleAction.enabled
+        # False olunca etkinleştirilmesi (tıklama DAHİL, her yoldan)
+        # tamamen engellenir, sadece menüde soluk görünmez.
+        uninstall_action = self.lookup_action("ctx-uninstall")
+        if uninstall_action is not None:
+            uninstall_action.set_enabled(
+                all(self._is_removable(item.pkg) for item in items)
+            )
         self._popup_context_menu(self._table, x, y, len(items))
+
+    def _is_removable(self, pkg) -> bool:
+        """pkg'nin kaynağı (backend), kaldırma işlemini destekliyor mu?
+
+        Varsayılan True - mevcut TÜM backend'lerin davranışı DEĞİŞMEDEN
+        kalır. Yalnızca backend'in kendisi açıkça
+        `supports_removal = False` derse (bkz. backends/base.py,
+        games/lutris_epic.py) kaldırma hiç teklif edilmez. Eşleşen bir
+        backend bulunamazsa (olağan dışı) güvenli/geriye-uyumlu
+        varsayılan yine True'dur - mevcut davranışı asla YENİ bir
+        şekilde kısıtlamaz, sadece backend'in KENDİ, açık reddini
+        yansıtır."""
+        for backend in self._backends:
+            if backend.id == pkg.source:
+                return backend.supports_removal
+        return True
 
     def _on_table_columns_reordered(self, id_order):
         prefs.set("column_order", id_order)
@@ -990,8 +1029,15 @@ class MainWindow(Adw.ApplicationWindow):
         items = self._table.get_selected_items()
         if not items and self._context_item:
             items = [self._context_item]
-        if items:
-            RemovalWindow(self, items).present()
+        if not items:
+            return
+        # İkinci savunma katmanı: eylem zaten devre dışı bırakılmış
+        # olsa da (bkz. _on_table_context_menu), bu kontrol BAĞIMSIZ
+        # olarak tekrarlanıyor - ör. ileride bu metodun başka bir
+        # yoldan (doğrudan) çağrılması ihtimaline karşı.
+        if not all(self._is_removable(item.pkg) for item in items):
+            return
+        RemovalWindow(self, items).present()
 
     def _launch_argv(self, pkg):
         """Bir paketi başlatmak için host komutu; başlatılamıyorsa None."""
@@ -1004,6 +1050,33 @@ class MainWindow(Adw.ApplicationWindow):
         if pkg.source == "wine":
             from .backends.wine import launch_argv
             return launch_argv(pkg.id)
+        if pkg.source == "lutris-epic":
+            # Lutris'in KENDİSİ bu oyunlar için hiçbir .desktop kısayolu
+            # oluşturmaz (Lutris'in kütüphanesinde ayrı bir kayıt
+            # değiller, bkz. games/lutris_epic.py modül docstring'i) -
+            # jenerik geri dönüş bu yüzden her zaman "bulunamadı"
+            # sonuçlanırdı. backends/wine.py'deki AYNI basit
+            # WINEPREFIX+wine deseni burada da kullanılıyor.
+            from .games.lutris_epic import launch_argv
+            return launch_argv(pkg.id)
+        if pkg.source in ("heroic-epic", "heroic-gog", "heroic-amazon"):
+            # Heroic'in KENDİ oluşturduğu kısayollar "heroic://launch?..."
+            # derin bağlantısını `xdg-open` üzerinden, sistemin ambigü
+            # x-scheme-handler/heroic kaydına yönlendiriyor - gerçek bir
+            # kullanıcı raporunda bu HER ZAMAN yanlış Heroic kopyasına
+            # (native kurulu olsa bile Flatpak'a) gidiyordu, tıpkı
+            # aşağıdaki pacman/.desktop notundaki AYNI hastalık sınıfı
+            # gibi. Bu üç kaynak için ambigü sisteme HİÇ güvenilmiyor -
+            # PackWarden'ın ZATEN bildiği kökten doğru Heroic kopyası
+            # doğrudan hedefleniyor (bkz. games/heroic.py:
+            # epic_launch_argv/gog_launch_argv/amazon_launch_argv).
+            from .games import heroic
+            resolver = {
+                "heroic-epic": heroic.epic_launch_argv,
+                "heroic-gog": heroic.gog_launch_argv,
+                "heroic-amazon": heroic.amazon_launch_argv,
+            }[pkg.source]
+            return resolver(pkg.id)
         desktop_id = self._launcher_map.get(
             pkg.id.lower()
         ) or self._launcher_map.get(pkg.name.lower())
@@ -1398,6 +1471,51 @@ class MainWindow(Adw.ApplicationWindow):
                 return "" if value in ("", "unset") else value
         return ""
 
+    def _properties_body(self, pkg, license_display: str) -> str:
+        rows = [
+            (_("Package ID"), pkg.id),
+            (_("Version"), pkg.version),
+            (_("Size"), format_size(pkg.size)),
+            (
+                _("Reported size (from Epic Games Launcher, not measured)"),
+                format_size(pkg.reported_size) if pkg.reported_size else "",
+            ),
+            (_("Source"), pkg.source),
+            (_("Repository"), pkg.origin),
+            (_("Publisher"), pkg.publisher),
+            (_("Installed"), format_install_date(pkg.install_date)),
+            (_("Location"), pkg.install_path),
+            (_("Reason"), self._INSTALL_REASON_LABELS.get(pkg.install_reason, "")),
+            (_("Required by"), str(pkg.required_by) if pkg.required_by else ""),
+            (_("License"), license_display),
+            (_("Category"), self._category_for(pkg)),
+            (_("Description"), pkg.description),
+        ]
+        text = "\n".join(f"{label}:  {value}" for label, value in rows if value)
+
+        if pkg.install_path_missing:
+            text += "\n\n⚠ " + _(
+                "The recorded install directory was not found. The game "
+                "may have been moved or deleted."
+            )
+
+        if pkg.extra_locations:
+            text += "\n\n" + _("Additional game locations detected") + ":"
+            for loc in pkg.extra_locations:
+                reported = loc.get("reported_size")
+                size_text = format_size(reported) if reported else "—"
+                text += (
+                    f"\n• {loc.get('name', '')}"
+                    f"\n   {_('Path')}: {loc.get('path', '')}"
+                    f"\n   {_('Reported size')}: {size_text}"
+                )
+            text += "\n" + _(
+                "This information comes from the Epic Games Launcher "
+                "manifest, not a real disk scan."
+            )
+
+        return text
+
     def _ctx_properties(self, *_args):
         item = self._context_item
         if not item:
@@ -1406,23 +1524,10 @@ class MainWindow(Adw.ApplicationWindow):
         license_value = pkg.license
         if pkg.source == "snap" and not license_value:
             license_value = self._snap_license(pkg.id)
-        rows = [
-            (_("Package ID"), pkg.id),
-            (_("Version"), pkg.version),
-            (_("Size"), format_size(pkg.size)),
-            (_("Source"), pkg.source),
-            (_("Repository"), pkg.origin),
-            (_("Publisher"), pkg.publisher),
-            (_("Installed"), format_install_date(pkg.install_date)),
-            (_("Location"), pkg.install_path),
-            (_("Reason"), self._INSTALL_REASON_LABELS.get(pkg.install_reason, "")),
-            (_("Required by"), str(pkg.required_by) if pkg.required_by else ""),
-            (_("License"), self._display_license(license_value)),
-            (_("Category"), self._category_for(pkg)),
-            (_("Description"), pkg.description),
-        ]
-        body = "\n".join(f"{label}:  {value}" for label, value in rows if value)
-        dialog = Adw.AlertDialog(heading=pkg.name, body=body)
+        dialog = Adw.AlertDialog(
+            heading=pkg.name,
+            body=self._properties_body(pkg, self._display_license(license_value)),
+        )
         dialog.add_response("ok", _("OK"))
         dialog.present(self)
 

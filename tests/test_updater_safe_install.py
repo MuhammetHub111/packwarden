@@ -30,6 +30,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from bulkuninstaller import updater  # noqa: E402
+from bulkuninstaller.i18n import _  # noqa: E402
 
 
 def _make_install_dir(path: str, version_marker: str) -> None:
@@ -238,7 +239,12 @@ class ReconcileInstallAndBackupTests(_InstallDirFixture):
             encoding="utf-8",
         ) as f:
             self.assertEqual(f.read(), "mystery data")
-        self.assertTrue(any("doesn't look valid" in m for m in logs))
+        quarantined_path = os.path.join(self.tmp.name, quarantined[0])
+        expected_log = _(
+            "Found a leftover update backup that doesn't look valid - "
+            "moved it aside to {path} instead of deleting it."
+        ).format(path=quarantined_path)
+        self.assertIn(expected_log, logs)
 
     def test_self_heal_then_fresh_activation_composes_correctly(self):
         # Gerçek senaryo: önceki güncelleme iki rename ARASINDA kesildi
@@ -365,7 +371,12 @@ class DownloadAndInstallEndToEndTests(_InstallDirFixture):
             )
 
         self.assertFalse(ok)
-        self.assertTrue(any("checksum mismatch" in m for m in logs))
+        actual_sha256 = hashlib.sha256(tarball).hexdigest()
+        expected_log = _(
+            "Error: checksum mismatch (expected {expected}…, got "
+            "{actual}…). Update aborted, nothing was installed."
+        ).format(expected=("0" * 64)[:12], actual=actual_sha256[:12])
+        self.assertIn(expected_log, logs)
         self.assertIn("old", _read_version_marker(self.install_dir))
         self.assertFalse(os.path.exists(updater._backup_dir()))
         self.assertTrue(updater._install_lock.acquire(blocking=False))
@@ -446,7 +457,11 @@ class DownloadAndInstallEndToEndTests(_InstallDirFixture):
             )
 
         self.assertFalse(ok)
-        self.assertTrue(any("previous version was restored" in m for m in logs))
+        expected_log = _(
+            "Error while installing the update: {error}. The "
+            "previous version was restored, nothing was lost."
+        ).format(error=OSError("disk full"))
+        self.assertIn(expected_log, logs)
         self.assertTrue(os.path.isdir(self.install_dir))
         self.assertIn("old", _read_version_marker(self.install_dir))
         self.assertFalse(os.path.exists(updater._backup_dir()))
