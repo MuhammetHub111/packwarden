@@ -47,6 +47,18 @@ class MetainfoXmlValidityTests(unittest.TestCase):
                 root.find(tag), f"<{tag}> elementi metainfo.xml'de yok"
             )
 
+    def test_description_mentions_actual_supported_backends(self):
+        tree = ET.parse(METAINFO_PATH)
+        description = tree.getroot().find("description")
+        text = "".join(description.itertext())
+        for backend_name in (
+            "pacman", "APT", "DNF", "Zypper", "Flatpak", "Snap", "AppImage",
+        ):
+            self.assertIn(
+                backend_name, text,
+                f"description artik '{backend_name}' destegini belirtmiyor",
+            )
+
     def test_description_mentions_wine_and_game_launchers(self):
         tree = ET.parse(METAINFO_PATH)
         description = tree.getroot().find("description")

@@ -15,6 +15,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from . import host, prefs, usage
 from .backends.base import format_size
 from .backup import create_backup
+from .criticality import Tier, classify
 from .i18n import _
 from .leftovers import find_package_leftovers, remove_leftovers
 from .protected import is_protected
@@ -63,6 +64,47 @@ def _filter_leftovers_to_packages(
     return [item for item in leftovers if item.path in valid_paths]
 
 
+def _risk_badge(pkg) -> tuple[str, str | None, str, str | None] | None:
+    """Bu paket için kaldırma listesinde gösterilecek rozet -
+    `(icon_name, css_class, subtitle_suffix, tooltip)` ya da hiçbir
+    rozet gerekmiyorsa `None`.
+
+    CRITICAL ve CONTEXTUAL_RISK karşılıklı DIŞLAYICI - `classify()`
+    bir pakete asla ikisini birden vermez (bkz. criticality.py'nin
+    `classify()` öncelik sırası), bu yüzden burada `if`/`elif` değil
+    `if`/erken-`return` yeterli; iki rozet aynı satıra asla eklenemez.
+
+    Gövdesi saf (gi/GTK widget'ı oluşturmuyor) - ama bu dosyanın
+    tepesindeki `from gi.repository import ...` yüzünden modülün
+    KENDİSİNİ import etmek hâlâ gi gerektiriyor; bu yüzden
+    tests/test_removal_contextual_risk_badge.py de (diğer removal.py
+    testleri gibi) gerçek host'ta (`flatpak-spawn --host`) çalıştırılıyor."""
+    if is_protected(pkg):
+        return (
+            "dialog-warning-symbolic",
+            "warning",
+            "  •  ⚠ " + _("critical system package"),
+            None,
+        )
+    if classify(pkg).tier is Tier.CONTEXTUAL_RISK:
+        # CRITICAL'in aksine: checkbox YOK, "proceed" devre dışı
+        # bırakılmıyor, kaldırma hiçbir şekilde engellenmiyor - yalnızca
+        # bilgilendirici, daha hafif bir rozet (bkz. Faz 2 görev tanımı).
+        # Kısa metin satırda, tam açıklama araç ipucunda - bu dosyadaki
+        # diğer satırların (ör. oyun klasörü yolu) kullandığı aynı desen.
+        return (
+            "dialog-information-symbolic",
+            None,
+            "  •  ⓘ " + _("may affect some configurations"),
+            _(
+                "This package may be related to some system functions. "
+                "Removing it may affect certain features depending on "
+                "your current configuration."
+            ),
+        )
+    return None
+
+
 def _clean_unused_flatpak_data() -> None:
     """Kaldırılan Flatpak paketlerinin arkasında kalan paylaşımlı, artık
     yetim runtime'ları ve OSTree depo nesnelerini temizler (Bazaar'ın
@@ -105,6 +147,15 @@ class RemovalWindow(Adw.Window):
         self._checks: list[tuple[Gtk.CheckButton, object]] = []
         self._busy = False
         self._protected = [pkg for pkg in self._pkgs if is_protected(pkg)]
+        # CRITICAL'den AYRI, daha hafif bir bilgilendirme kategorisi -
+        # is_protected()'ın hiç bilmediği bir sonuç (bkz. criticality.py).
+        # Bu liste checkbox/zorunlu-onay akışını HİÇ tetiklemiyor, yalnızca
+        # aşağıdaki paket satırlarında bilgilendirici bir rozet için
+        # kullanılıyor (bkz. Faz 2 yorumu).
+        self._contextual_risk = [
+            pkg for pkg in self._pkgs
+            if classify(pkg).tier is Tier.CONTEXTUAL_RISK
+        ]
         self._risk_acknowledged = False
 
         header = Adw.HeaderBar()
@@ -131,13 +182,16 @@ class RemovalWindow(Adw.Window):
         for pkg in self._pkgs:
             badge = f"{pkg.source} · {pkg.origin}" if pkg.origin else pkg.source
             row = Adw.ActionRow(title=pkg.name, subtitle=badge)
-            if is_protected(pkg):
-                row.set_subtitle(
-                    badge + "  •  ⚠ " + _("critical system package")
-                )
-                warn = Gtk.Image(icon_name="dialog-warning-symbolic")
-                warn.add_css_class("warning")
-                row.add_prefix(warn)
+            risk = _risk_badge(pkg)
+            if risk is not None:
+                icon_name, css_class, subtitle_suffix, tooltip = risk
+                row.set_subtitle(badge + subtitle_suffix)
+                icon = Gtk.Image(icon_name=icon_name)
+                if css_class:
+                    icon.add_css_class(css_class)
+                row.add_prefix(icon)
+                if tooltip:
+                    row.set_tooltip_text(tooltip)
             size_label = Gtk.Label(
                 # format_size(0) boş dize döner (bilinmeyen boyut - ör.
                 # Wine Mono Runtime) - boş bırakınca bozuk görünüyordu.
@@ -460,9 +514,12 @@ class RemovalWindow(Adw.Window):
         dialog = Adw.AlertDialog(
             heading=_("⚠ These packages are vital to your system!"),
             body=_(
-                "{names}\n\nRemoving them can leave your computer unable "
-                "to start, show no display, or lose its network connection. "
-                "Only continue if you know exactly what you are doing."
+                "{names}\n\nRemoving these packages may prevent your "
+                "computer from starting properly, cause your graphical "
+                "desktop environment or display to stop working, interrupt "
+                "your network or internet connection, or lead to serious "
+                "system instability. Only continue if you know exactly "
+                "what you are doing."
             ).format(names=names),
         )
         dialog.add_response("cancel", _("Cancel"))
@@ -472,6 +529,32 @@ class RemovalWindow(Adw.Window):
         )
         dialog.set_default_response("cancel")
         dialog.set_close_response("cancel")
+
+        # Kırmızı "kaldır" yanıtı, kullanıcı aşağıdaki onay kutusunu
+        # BİZZAT işaretleyene kadar devre dışı - gövde metnini okumadan
+        # yalnızca Enter'a basarak (varsayılan yanıt "cancel" olsa da,
+        # bazı masaüstü ortamlarında/klavye gezinmesinde ikinci bir
+        # kontrol olmadan "proceed"e ulaşmak mümkün olabilirdi) kritik
+        # bir paketi kaldırmaya geçilmesini engelleyen ikinci bir kapı.
+        dialog.set_response_enabled("proceed", False)
+
+        checkbox = Gtk.CheckButton(
+            label=_(
+                "I understand the risks and still want to remove these "
+                "packages."
+            ),
+            active=False,
+        )
+        # Ayrı bir açıklama etiketi KASITLI OLARAK yok - gövde metni
+        # (yukarıda) zaten aynı riski anlatıyor, ikinci bir tekrar
+        # pencereyi gereksiz yere kalabalıklaştırırdı.
+        checkbox.connect(
+            "toggled",
+            lambda btn: dialog.set_response_enabled("proceed", btn.get_active()),
+        )
+        extra_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        extra_box.append(checkbox)
+        dialog.set_extra_child(extra_box)
 
         def on_response(_dialog, response):
             if response == "proceed":
@@ -539,15 +622,17 @@ class RemovalWindow(Adw.Window):
         def worker():
             before_flatpak = _installed_flatpak_ids() if removes_flatpak else set()
             backup_path = None
+            backup_result = None
             if backup_base:
                 try:
                     # Yedek, dosyalar henüz yerindeyken alınır
-                    backup_path = create_backup(
+                    backup_result = create_backup(
                         self._pkgs, checked, base=backup_base
                     )
                 except Exception as exc:
                     GLib.idle_add(self._on_backup_failed, str(exc))
                     return
+                backup_path = backup_result.dest
 
             # Kaldırma "hiç kurulmamış gibi" olmalı — paket dosyaları
             # silinse bile uygulama arkada açık/kullanılabilir kalıyorsa
@@ -652,6 +737,21 @@ class RemovalWindow(Adw.Window):
                     leftovers_to_remove = _filter_leftovers_to_packages(
                         checked, succeeded_pkgs
                     )
+
+                # GÜVENLİK: arşive TAM giremeyen bir Leftover'ın TAMAMI
+                # silme kümesinden çıkarılır - kısmi yedeklenen bir
+                # klasör ASLA kısmen silinmez (bkz. backup.py:_archive
+                # docstring'i - bir dizindeki tek okunamayan dosyanın
+                # o dizinin TAMAMINI yedeksiz bırakabildiği kanıtlandı;
+                # yedeklenemeyen hiçbir şey sessizce silinmemeli).
+                if backup_result is not None and backup_result.failed_leftovers:
+                    failed_paths = set(backup_result.failed_leftovers)
+                    kept = [
+                        item for item in leftovers_to_remove
+                        if item.path not in failed_paths
+                    ]
+                    unbacked_up_count = len(leftovers_to_remove) - len(kept)
+                    leftovers_to_remove = kept
 
                 if leftovers_to_remove:
                     leftover_errors = remove_leftovers(leftovers_to_remove)

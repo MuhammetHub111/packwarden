@@ -145,16 +145,60 @@ def resolve_exec_path(desktop_id: str) -> str:
     return ""
 
 
-def build_maps() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
-    """Üç eşleme döner (anahtarlar küçük harfli paket adı/kimliği):
+# Exec='in ilk kelimesi (exec_base) BAZEN paketin kendi ikili adıyla
+# birebir aynıdır (ör. "dolphin" paketi → Exec=/usr/bin/dolphin) - bu
+# durumda sezgisel eşlemede değerli bir sinyaldir. Ama Flatpak'ın HER
+# uygulaması "Exec=/usr/bin/flatpak run ..." biçiminde başlatıldığı
+# için exec_base bu durumda uygulamanın kendisini değil, paylaşılan
+# flatpak başlatıcısını gösterir - gerçek bir kullanıcı raporunda,
+# Spotify'ın (bir Flatpak uygulaması) ikonu bu yüzden gerçek `flatpak`
+# paketinin (pacman'daki CLI aracı, kendi .desktop dosyası olmadığı
+# için pacman'ın kesin eşlemesiyle de düzeltilemiyor) satırında
+# görünüyordu. Bilinen genel başlatıcı/yorumlayıcı adları burada hiç
+# aday bile sayılmıyor.
+_GENERIC_EXEC_BASENAMES = frozenset({
+    "flatpak", "snap", "env", "sh", "bash", "python3", "python",
+})
+
+
+def build_maps() -> tuple[
+    dict[str, str], dict[str, str], dict[str, str], dict[str, str]
+]:
+    """Dört eşleme döner (anahtarlar küçük harfli paket adı/kimliği):
 
     - simgeler: → simge adı (veya mutlak yol)
     - başlatıcılar: → .desktop kimliği (gtk-launch ile çalıştırmak için)
     - kategoriler: → Türkçeleştirilmiş ana kategori (Oyun, Ofis, ...)
-    """
+    - başlatıcı yolları: → SADECE pacman'ın sahipliğini doğruladığı
+      paketler için, o paketin .desktop dosyasının MUTLAK yolu.
+
+    `başlatıcı yolları` kasıtlı olarak sezgisel eşlemeden (aşama 1)
+    DEĞİL, yalnızca pacman'ın kesin eşlemesinden (aşama 2) doluyor -
+    gerçek bir kullanıcı raporunda doğrulandı: aynı desktop ID'yi
+    (ör. "com.heroicgameslauncher.hgl") hem pacman'ın hem bir Flatpak
+    kurulumunun paylaşması durumunda, çıplak kimlik `$XDG_DATA_DIRS`
+    sırasına göre ÇÖZÜMLENDİĞİ için (Flatpak'ın dışa aktarma klasörü
+    genelde /usr/share'den ÖNCE geliyor) `gtk-launch <id>` yanlış
+    dosyayı (Flatpak'ınkini) bulabiliyordu - pacman'ın KENDİ, sahipliği
+    kanıtlı dosyasının MUTLAK yolu, bu belirsizliği tamamen ortadan
+    kaldırıyor (bkz. window.py:_launch_argv())."""
     icons: dict[str, str] = {}
     launchers: dict[str, str] = {}
     categories: dict[str, str] = {}
+    launcher_paths: dict[str, str] = {}
+
+    # exec_base üzerinden gelen adaylar AYRI tutuluyor - desktop_id/Name
+    # eşlemesinin aksine, exec_base yalnızca tam olarak TEK bir .desktop
+    # dosyası tarafından talep edildiğinde güvenilir sayılıyor. Bilinen
+    # genel başlatıcılar (_GENERIC_EXEC_BASENAMES) dışında, önceden
+    # bilinmeyen bir sarmalayıcı adı da birden fazla FARKLI .desktop
+    # dosyası tarafından paylaşılırsa (ör. ileride ortaya çıkabilecek
+    # başka bir ortak başlatıcı) aynı şekilde güvenilmez sayılıp hiç
+    # kullanılmıyor - sabit listeye ek bir güvenlik katmanı.
+    exec_base_claimants: dict[str, set[str]] = {}
+    exec_base_icon: dict[str, str] = {}
+    exec_base_launcher: dict[str, str] = {}
+    exec_base_category: dict[str, str] = {}
 
     # 1) Sezgisel dizin: dosya adı, Exec ve Name anahtarları — Flatpak/Snap'ın
     # kendi dışa aktarma klasörleri de dahil, yoksa o uygulamalar
@@ -173,7 +217,10 @@ def build_maps() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
                 continue
             icon, exec_base, name, category = parsed
             desktop_id = entry[: -len(".desktop")]
-            for key in (desktop_id.lower(), exec_base, name):
+
+            # desktop_id ve Name üzerinden eşleme HER ZAMAN güvenilir -
+            # mevcut davranış hiç değişmedi.
+            for key in (desktop_id.lower(), name):
                 if not key:
                     continue
                 if icon:
@@ -181,6 +228,29 @@ def build_maps() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
                     launchers.setdefault(key, desktop_id)
                 if category:
                     categories.setdefault(key, category)
+
+            if exec_base and exec_base not in _GENERIC_EXEC_BASENAMES:
+                exec_base_claimants.setdefault(exec_base, set()).add(
+                    desktop_id.lower()
+                )
+                if icon:
+                    exec_base_icon[exec_base] = icon
+                    exec_base_launcher[exec_base] = desktop_id
+                if category:
+                    exec_base_category[exec_base] = category
+
+    # exec_base, taranan TÜM .desktop dosyaları arasında tam olarak TEK
+    # bir farklı desktop_id tarafından talep edildiyse güvenilir - iki
+    # ya da daha fazla FARKLI .desktop aynı exec_base'i paylaşıyorsa
+    # (Flatpak'ın paylaşılan başlatıcısı gibi) bu anahtar hiç kullanılmaz.
+    for exec_base, claimants in exec_base_claimants.items():
+        if len(claimants) != 1:
+            continue
+        if exec_base in exec_base_icon:
+            icons.setdefault(exec_base, exec_base_icon[exec_base])
+            launchers.setdefault(exec_base, exec_base_launcher[exec_base])
+        if exec_base in exec_base_category:
+            categories.setdefault(exec_base, exec_base_category[exec_base])
 
     # 2) pacman kesin eşlemesi: paket → sahibi olduğu .desktop dosyası
     try:
@@ -204,6 +274,10 @@ def build_maps() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
                 if parsed:
                     icon, _exec_base, _name, category = parsed
                     seen.add(pkg)
+                    # Sahiplik pacman tarafından KANITLANDI (bu satır
+                    # pacman -Ql'in kendi çıktısından geliyor) - mutlak
+                    # yol, ikon alanı boş olsa bile her zaman güvenilir.
+                    launcher_paths[pkg] = path
                     if icon:
                         icons[pkg] = icon
                         launchers[pkg] = os.path.basename(path)[: -len(".desktop")]
@@ -212,4 +286,4 @@ def build_maps() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
     except Exception:
         pass  # simgeler süs; hata listeyi engellememeli
 
-    return icons, launchers, categories
+    return icons, launchers, categories, launcher_paths

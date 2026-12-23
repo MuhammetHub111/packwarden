@@ -45,8 +45,15 @@ class MainWindow(Adw.ApplicationWindow):
         self._icon_map: dict[str, str] = {}
         self._launcher_map: dict[str, str] = {}
         self._category_map: dict[str, str] = {}
+        self._launcher_paths: dict[str, str] = {}
         self._apps_only = bool(prefs.get("apps_only"))
         self._context_item = None  # sağ tık yapılan satırın paketi
+        # snap_id -> bu paket için HENÜZ SONUÇLANMAMIŞ _snap_license()
+        # sorgusunu bekleyen geri çağırma listesi. Aynı Snap paketi için
+        # Özellikler penceresi art arda açılırsa (sorgu bitmeden), İKİNCİ
+        # çağrı burada BEKLEYEN bir giriş bulup kendi geri çağırmasını
+        # eklemekle yetinir - ayrı bir ağ sorgusu/thread BAŞLATMAZ.
+        self._pending_snap_license_queries: dict[str, list] = {}
         self._setup_context_actions()
         self._search_text = ""
         # (backend_id | None, origin | None): (None, None) = tümü
@@ -1077,6 +1084,22 @@ class MainWindow(Adw.ApplicationWindow):
                 "heroic-amazon": heroic.amazon_launch_argv,
             }[pkg.source]
             return resolver(pkg.id)
+        # Sahipliği pacman tarafından doğrulanmış bir .desktop dosyası
+        # varsa, çıplak kimlik yerine onun MUTLAK yolu tercih edilir -
+        # aksi halde `gtk-launch <id>`, aynı kimliği paylaşan BAŞKA bir
+        # kaynağın (ör. bir Flatpak'ın dışa aktardığı aynı app-id'li
+        # dosya) `$XDG_DATA_DIRS` sırasına göre öne geçmesi yüzünden
+        # yanlış uygulamayı başlatabiliyordu (gerçek bir kullanıcı
+        # raporunda, pacman'dan kurulu Heroic yerine Flatpak Beta
+        # sürümü açılıyordu — appicons.py:build_maps() dokümantasyonuna
+        # bakınız). Dosya taramadan SONRA silinmiş/taşınmış olabileceği
+        # için burada tekrar var olduğu doğrulanıyor - aksi halde
+        # sessizce aşağıdaki güvenli `gtk-launch` geri dönüşüne düşülür.
+        launcher_path = self._launcher_paths.get(
+            pkg.id.lower()
+        ) or self._launcher_paths.get(pkg.name.lower())
+        if launcher_path and os.path.isfile(launcher_path):
+            return ["gio", "launch", launcher_path]
         desktop_id = self._launcher_map.get(
             pkg.id.lower()
         ) or self._launcher_map.get(pkg.name.lower())
@@ -1521,15 +1544,54 @@ class MainWindow(Adw.ApplicationWindow):
         if not item:
             return
         pkg = item.pkg
-        license_value = pkg.license
-        if pkg.source == "snap" and not license_value:
-            license_value = self._snap_license(pkg.id)
-        dialog = Adw.AlertDialog(
-            heading=pkg.name,
-            body=self._properties_body(pkg, self._display_license(license_value)),
-        )
+        # Lisans zaten doluysa (ya da kaynak Snap değilse) dogrudan
+        # goster - hicbir sorgu/thread baslatilmaz, mevcut davranis
+        # birebir korunur.
+        pending = pkg.source == "snap" and not pkg.license
+        initial_license = "…" if pending else self._display_license(pkg.license)
+
+        dialog = Adw.AlertDialog(heading=pkg.name, body=self._properties_body(pkg, initial_license))
         dialog.add_response("ok", _("OK"))
+        # Donmuş bir ana döngü yerine: dialog ÖNCE görünür hale gelir,
+        # yavaş olabilen (mağazaya gidiyor) lisans sorgusu bu satırdan
+        # SONRA, arka planda calisir - bkz. _snap_license() dokümantasyonu.
         dialog.present(self)
+
+        if not pending:
+            return
+
+        closed = {"value": False}
+        dialog.connect("closed", lambda *_a: closed.__setitem__("value", True))
+
+        def _apply_result(license_value):
+            if not closed["value"]:
+                dialog.set_body(
+                    self._properties_body(pkg, self._display_license(license_value))
+                )
+
+        waiters = self._pending_snap_license_queries.get(pkg.id)
+        if waiters is not None:
+            # Ayni Snap paketi icin BASKA bir Ozellikler penceresi zaten
+            # sorguyu baslatmis - gereksiz ikinci bir ag istegi/thread
+            # acmadan, sonuc gelince bu dialog da haberdar edilsin diye
+            # sadece kuyruga ekleniyor.
+            waiters.append(_apply_result)
+            return
+        self._pending_snap_license_queries[pkg.id] = [_apply_result]
+
+        def worker():
+            license_value = self._snap_license(pkg.id)
+            if license_value:
+                pkg.license = license_value
+
+            def deliver():
+                callbacks = self._pending_snap_license_queries.pop(pkg.id, [])
+                for callback in callbacks:
+                    callback(license_value)
+                return GLib.SOURCE_REMOVE
+            GLib.idle_add(deliver)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     # ---------------- Filtering & sorting ----------------
 
@@ -1677,9 +1739,9 @@ class MainWindow(Adw.ApplicationWindow):
                 except Exception:
                     pass  # a broken backend must not take the app down
             try:
-                icon_map, launcher_map, category_map = build_maps()
+                icon_map, launcher_map, category_map, launcher_paths = build_maps()
             except Exception:
-                icon_map, launcher_map, category_map = {}, {}, {}
+                icon_map, launcher_map, category_map, launcher_paths = {}, {}, {}, {}
             # pacman/apt/dnf/zypper "Konum"u hiç doldurmuyor (dosyalar
             # /usr/bin, /usr/lib, /etc gibi onlarca yere yayılıyor, TEK
             # bir kök klasör yok) - ama .desktop girdisi olan gerçek bir
@@ -1695,16 +1757,20 @@ class MainWindow(Adw.ApplicationWindow):
                     pkg.install_path = resolve_exec_path(desktop_id)
             GLib.idle_add(
                 self._on_loaded, backends, packages,
-                icon_map, launcher_map, category_map,
+                icon_map, launcher_map, category_map, launcher_paths,
             )
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_loaded(self, backends, packages, icon_map, launcher_map, category_map):
+    def _on_loaded(
+        self, backends, packages, icon_map, launcher_map, category_map,
+        launcher_paths,
+    ):
         self._backends = backends
         self._icon_map = icon_map
         self._launcher_map = launcher_map
         self._category_map = category_map
+        self._launcher_paths = launcher_paths
         self._items = [PackageItem(pkg) for pkg in packages]
         # Filtreden bağımsız, sabit bir referans: bir uygulamanın toplam
         # disk kullanımındaki payı, hangi kaynak filtresine bakıyor

@@ -123,13 +123,25 @@ TR = {
     "critical system package": "kritik sistem paketi",
     "⚠ These packages are vital to your system!":
         "⚠ Bu paketler sistemin çalışması için hayati!",
-    "{names}\n\nRemoving them can leave your computer unable to start, "
-    "show no display, or lose its network connection. Only continue if "
-    "you know exactly what you are doing.":
-        "{names}\n\nBunlar silinirse bilgisayarın açılmayabilir, görüntü "
-        "gelmeyebilir veya internet bağlantın kopabilir. Yalnızca ne "
-        "yaptığından kesinlikle eminsen devam et.",
+    "{names}\n\nRemoving these packages may prevent your computer from "
+    "starting properly, cause your graphical desktop environment or "
+    "display to stop working, interrupt your network or internet "
+    "connection, or lead to serious system instability. Only continue "
+    "if you know exactly what you are doing.":
+        "{names}\n\nBu paketler silinirse bilgisayarın düzgün açılmayabilir, "
+        "grafik masaüstü ortamın veya görüntün çalışmayı durdurabilir, ağ "
+        "veya internet bağlantın kesilebilir ya da ciddi sistem "
+        "kararsızlığına yol açabilir. Yalnızca ne yaptığından kesinlikle "
+        "eminsen devam et.",
     "Remove anyway (I accept the risk)": "Yine de kaldır (riski kabul ediyorum)",
+    "I understand the risks and still want to remove these "
+    "packages.":
+        "Riskleri anlıyorum ve yine de bu paketleri kaldırmak istiyorum.",
+    "may affect some configurations": "bazı yapılandırmaları etkileyebilir",
+    "This package may be related to some system functions. Removing it "
+    "may affect certain features depending on your current configuration.":
+        "Bu paket bazı sistem işlevleriyle ilişkili olabilir. Kaldırılması "
+        "mevcut yapılandırmanıza bağlı olarak bazı özellikleri etkileyebilir.",
     "Privacy": "Gizlilik",
     "Off by default. Fully local, no network access. Only a "
     "package id and a timestamp are stored, never process "

@@ -165,8 +165,13 @@ class SnapDataBackupTests(unittest.TestCase):
             "Snap verisi bulunan kalıntılar arasında olmalı",
         )
 
-        dest = backup_mod.create_backup(
+        result = backup_mod.create_backup(
             [_snap_pkg("gimp")], all_leftovers, base=self.backup_dest.name
+        )
+        dest = result.dest
+        self.assertEqual(
+            result.failed_leftovers, {},
+            "beklenmedik bir arşivleme hatası oldu",
         )
         archive_path = os.path.join(dest, "dosyalar.tar.gz")
         self.assertTrue(

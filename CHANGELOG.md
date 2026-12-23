@@ -7,6 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-23
+
+### Security
+- Removing a critical system package now requires explicitly checking a
+  confirmation box — acknowledging that you understand the risk — before
+  the removal button becomes active (previously, that button was always
+  clickable). The warning itself was also expanded to more clearly
+  explain that removing such packages can prevent your computer from
+  starting properly, break your graphical desktop environment or
+  display, interrupt your network or internet connection, or cause
+  serious system instability.
+- Packages whose importance depends on your specific setup — such as
+  kernel headers and firmware, NVIDIA's Prime GPU-switching tool, or a
+  few Arch/CachyOS-specific maintenance packages — now get a separate,
+  lighter notice in the removal list instead of either being silently
+  ignored or treated as fully critical.
+- Critical-package detection, which previously worked reliably mainly on
+  Arch-based systems, now also correctly recognizes key system packages
+  on Debian, Ubuntu, Fedora, openSUSE, Alpine and Gentoo. It also no
+  longer flags a few harmless helper tools (such as NVIDIA's settings
+  panel or GRUB's configuration GUI) as critical just because their name
+  happens to start with a protected prefix.
+
+### Fixed
+- If a single file or folder couldn't be backed up before removal
+  (permission denied, vanished mid-scan, etc.), the backup for its
+  entire containing directory — not just that one item — silently
+  failed, yet the directory was still deleted as if the backup had
+  succeeded.
+- Opening Properties for a Snap app whose license hadn't been looked up
+  yet froze the whole window for up to several seconds while it queried
+  the Snap store on the main thread.
+- GOG's installed-games record (read by Heroic) is now written more
+  safely; an interruption during that specific write can no longer
+  corrupt the file.
+- A Steam game's install path, shown in the Location column, is now
+  checked against the expected Steam library folder.
+- Launching some packages could occasionally open the wrong application,
+  or nothing at all, when a Flatpak export and a native package shared
+  the same name; PackWarden now prefers the package manager's own
+  verified file path when one is available.
+- The AppStream description and the installed desktop file's wording and
+  categories now correctly list all the package managers PackWarden
+  supports.
+- AppImage files kept in a Desktop or Downloads folder with a
+  non-English, non-Turkish name (for example, on a German-language
+  system) could go undetected, since only a fixed set of English/Turkish
+  folder names was ever checked. PackWarden now also reads your
+  system's actual, localized folder paths.
+- On Gentoo Prefix installations, or any Portage setup using a custom
+  `ROOT`, PackWarden's package list could appear completely empty with
+  no explanation, since only the standard `/var/db/pkg` location was
+  ever checked. PackWarden now checks the correct location for these
+  setups, and prints a clear diagnostic if one still can't be found.
+
 ## [0.16.0] - 2026-12-06
 
 ### Added
@@ -58,6 +113,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   once the write is confirmed complete.
 - The update downloader's network connection and the self-install backend's
   version-file read weren't always closed after use.
+- A package with an unexpected or missing name (`None`, a number, etc.) from
+  any source could make the entire main package list render empty, even
+  though the status bar still showed the correct count — the sort order
+  calculation silently failed partway through and never redrew the table.
+  The same kind of unexpected value in a Wine program's version or
+  publisher field could also crash sorting by those columns.
 - A Wine program whose registry entry stored its install location, icon
   path, or uninstall command in an unexpected format (seen with some
   third-party installers) could make the Wine scan, or an entire batch
@@ -99,5 +160,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on every Unused Programs scan. The scan now shares a single directory
   listing across all packages in a batch.
 
-[Unreleased]: https://github.com/MuhammetHub111/packwarden/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/MuhammetHub111/packwarden/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/MuhammetHub111/packwarden/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/MuhammetHub111/packwarden/compare/v0.15.3...v0.16.0

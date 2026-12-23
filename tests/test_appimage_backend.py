@@ -40,17 +40,22 @@ class AppImageTestBase(unittest.TestCase):
         return path
 
     def _list_with_scan_dirs(self, scan_dirs: tuple[str, ...]) -> list:
+        # HOME, bu test sınıfının geçici dizinine yönlendirilir ki
+        # ~/.config/user-dirs.dirs taraması GERÇEK host'un kendi dosyasını
+        # okumasın - testler host'un kurulumundan tamamen bağımsız kalır.
         backend = AppImageBackend()
-        with mock.patch(
-            "bulkuninstaller.backends.appimage.SCAN_DIRS", scan_dirs
-        ):
+        with mock.patch.dict(os.environ, {"HOME": self.tmp.name}), \
+             mock.patch(
+                 "bulkuninstaller.backends.appimage.SCAN_DIRS", scan_dirs
+             ):
             return backend.list_packages()
 
     def _scan_with_scan_dirs(self, scan_dirs: tuple[str, ...]) -> list:
         backend = AppImageBackend()
-        with mock.patch(
-            "bulkuninstaller.backends.appimage.SCAN_DIRS", scan_dirs
-        ):
+        with mock.patch.dict(os.environ, {"HOME": self.tmp.name}), \
+             mock.patch(
+                 "bulkuninstaller.backends.appimage.SCAN_DIRS", scan_dirs
+             ):
             return backend._scan()
 
 
@@ -122,11 +127,17 @@ class ScanBehaviorTests(AppImageTestBase):
         self.assertEqual(found, sorted([path_a, path_b]))
 
     def test_is_available_false_when_nothing_found(self):
+        # HOME de taklit edilmezse _xdg_scan_dirs() GERÇEK
+        # ~/.config/user-dirs.dirs dosyasını okur ve testi çalıştıran
+        # kullanıcının gerçek Masaüstü/İndirilenler klasöründe bir
+        # .AppImage varsa (host'a bağımlı), SCAN_DIRS boş olsa bile
+        # is_available() True dönüp testi host durumuna bağımlı kılar.
         backend = AppImageBackend()
-        with mock.patch(
-            "bulkuninstaller.backends.appimage.SCAN_DIRS",
-            (f"{self.tmp.name}/empty",),
-        ):
+        with mock.patch.dict(os.environ, {"HOME": self.tmp.name}), \
+             mock.patch(
+                 "bulkuninstaller.backends.appimage.SCAN_DIRS",
+                 (f"{self.tmp.name}/empty",),
+             ):
             self.assertFalse(backend.is_available())
 
     def test_is_available_true_when_something_found(self):
@@ -202,6 +213,86 @@ class RemoveTests(AppImageTestBase):
         self.assertFalse(result.ok)  # bir tanesi başarısız oldu
         self.assertEqual(result.failed_ids, [missing])
         self.assertFalse(os.path.exists(good))  # yine de silinmişti
+
+
+class XdgUserDirsDiscoveryTests(AppImageTestBase):
+    """SCAN_DIRS'teki sabit İngilizce/Türkçe klasör adları, başka bir dil
+    kullanan sistemlerde (ör. Almanca "Schreibtisch") eşleşmez - bu yüzden
+    ~/.config/user-dirs.dirs üzerinden GERÇEK yerelleştirilmiş Masaüstü/
+    İndirilenler yolları da taranmalı."""
+
+    def _write_user_dirs_file(self, desktop_dir=None, download_dir=None):
+        config_dir = os.path.join(self.tmp.name, ".config")
+        os.makedirs(config_dir, exist_ok=True)
+        lines = []
+        if desktop_dir is not None:
+            lines.append(f'XDG_DESKTOP_DIR="{desktop_dir}"')
+        if download_dir is not None:
+            lines.append(f'XDG_DOWNLOAD_DIR="{download_dir}"')
+        with open(os.path.join(config_dir, "user-dirs.dirs"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+
+    def test_differently_named_localized_folder_is_still_scanned(self):
+        # Almanca bir sistemde Masaüstü "Schreibtisch" olur - SCAN_DIRS'te
+        # bu ad hiç yok, yalnızca user-dirs.dirs üzerinden bulunabilir.
+        german_desktop = os.path.join(self.tmp.name, "Schreibtisch")
+        os.makedirs(german_desktop, exist_ok=True)
+        self._write_user_dirs_file(desktop_dir="$HOME/Schreibtisch")
+        path = self._make_appimage("Schreibtisch", "Foo.AppImage")
+
+        backend = AppImageBackend()
+        with mock.patch.dict(os.environ, {"HOME": self.tmp.name}), \
+             mock.patch(
+                 "bulkuninstaller.backends.appimage.SCAN_DIRS", ()
+             ):
+            found = backend._scan()
+        self.assertEqual(found, [path])
+
+    def test_missing_user_dirs_file_falls_back_safely_with_no_crash(self):
+        # ~/.config/user-dirs.dirs hiç yok (bozuk/eksik XDG yapılandırması)
+        # - mevcut sabit SCAN_DIRS tarama davranışı bozulmamalı.
+        path = self._make_appimage("apps1", "Foo.AppImage")
+        backend = AppImageBackend()
+        with mock.patch.dict(os.environ, {"HOME": self.tmp.name}), \
+             mock.patch(
+                 "bulkuninstaller.backends.appimage.SCAN_DIRS",
+                 (f"{self.tmp.name}/apps1",),
+             ):
+            found = backend._scan()
+        self.assertEqual(found, [path])
+
+    def test_malformed_user_dirs_file_is_ignored_without_crashing(self):
+        config_dir = os.path.join(self.tmp.name, ".config")
+        os.makedirs(config_dir, exist_ok=True)
+        with open(os.path.join(config_dir, "user-dirs.dirs"), "w") as f:
+            f.write("bu bozuk bir dosya, beklenen bicimde degil\n")
+        path = self._make_appimage("apps1", "Foo.AppImage")
+
+        backend = AppImageBackend()
+        with mock.patch.dict(os.environ, {"HOME": self.tmp.name}), \
+             mock.patch(
+                 "bulkuninstaller.backends.appimage.SCAN_DIRS",
+                 (f"{self.tmp.name}/apps1",),
+             ):
+            found = backend._scan()  # exception sızdırmamalı
+        self.assertEqual(found, [path])
+
+    def test_xdg_dir_duplicating_a_scan_dir_is_not_scanned_twice(self):
+        # XDG_DESKTOP_DIR, SCAN_DIRS'teki "~/Desktop" ile AYNI gerçek
+        # klasöre işaret ediyorsa, aynı dosya iki kez bulunmamalı.
+        desktop = os.path.join(self.tmp.name, "Desktop")
+        os.makedirs(desktop, exist_ok=True)
+        self._write_user_dirs_file(desktop_dir="$HOME/Desktop")
+        path = self._make_appimage("Desktop", "Foo.AppImage")
+
+        backend = AppImageBackend()
+        with mock.patch.dict(os.environ, {"HOME": self.tmp.name}), \
+             mock.patch(
+                 "bulkuninstaller.backends.appimage.SCAN_DIRS",
+                 ("~/Desktop",),
+             ):
+            found = backend._scan()
+        self.assertEqual(found, [path])
 
 
 if __name__ == "__main__":

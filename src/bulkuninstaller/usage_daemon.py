@@ -46,7 +46,7 @@ def _load_packages():
         except Exception:
             pass  # bozuk bir kaynak servisi çökertmemeli
     try:
-        _icons, launcher_map, _categories = build_maps()
+        _icons, launcher_map, _categories, _launcher_paths = build_maps()
     except Exception:
         launcher_map = {}
     return packages, launcher_map

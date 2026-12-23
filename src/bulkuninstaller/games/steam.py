@@ -186,8 +186,18 @@ class SteamGameBackend(Backend):
              installdir, last_updated) in manifests:
             install_path = ""
             if installdir:
-                candidate = os.path.join(steamapps, "common", installdir)
-                if os.path.isdir(candidate):
+                common = os.path.join(steamapps, "common")
+                candidate = os.path.join(common, installdir)
+                # .acf'deki "installdir" alanı, kurulumu yapan Steam
+                # istemcisinin yazdığı denetlenmemiş bir metin - "../.."
+                # içeren bozuk/kurcalanmış bir değer os.path.join'i
+                # kandırıp candidate'i steamapps/common'un DIŞINA
+                # çıkarabilir (compatdata/workshop/shadercache silme
+                # yollarında zaten `is_within()` ile kapatılan aynı tuzak
+                # - burada da uygulanıyor). Bu alan yalnızca GÖRÜNTÜLEME
+                # için kullanıldığından (remove() hiç okumuyor) etkisi
+                # sınırlı, ama yanlış/yanıltıcı bir yol göstermemeli.
+                if os.path.isdir(candidate) and is_within(candidate, common):
                     install_path = candidate
             packages.append(Package(
                 id=appid,

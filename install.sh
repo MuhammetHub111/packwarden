@@ -305,7 +305,7 @@ Comment[tr]=Tüm paket yöneticilerinden uygulamaları toplu kaldırın
 Exec=$BIN/packwarden
 Icon=$DIR/data/icons/io.github.muhammethub111.PackWarden.svg
 Terminal=false
-Categories=System;Utility;
+Categories=System;Utility;PackageManager;
 Keywords=uninstall;remove;package;bulk;cleaner;kaldır;
 DESKTOP
 

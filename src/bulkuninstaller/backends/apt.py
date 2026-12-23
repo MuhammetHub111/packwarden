@@ -24,11 +24,16 @@ class AptBackend(Backend):
         return host.command_exists("apt-get") and host.command_exists("dpkg-query")
 
     def list_packages(self) -> list[Package]:
+        # ${Essential}/${Priority} MEVCUT tek dpkg-query çağrısının
+        # SONUNA eklendi - yeni bir subprocess/sorgu YOK (bkz.
+        # criticality.py: AptEssentialProvider). Mevcut parts[0..5]
+        # indeksleri hiç değişmedi, bu yüzden geriye dönük uyumlu.
         proc = host.run(
             [
                 "dpkg-query", "-W",
                 "-f=${Package}\\t${Architecture}\\t${Version}\\t"
-                "${Installed-Size}\\t${binary:Summary}\\t${Maintainer}\\n",
+                "${Installed-Size}\\t${binary:Summary}\\t${Maintainer}\\t"
+                "${Essential}\\t${Priority}\\n",
             ],
             timeout=300,
         )
@@ -80,6 +85,19 @@ class AptBackend(Backend):
             install_reason = ""
             if explicit is not None:
                 install_reason = "explicit" if name in explicit else "dependency"
+            # dpkg'nin KENDİ sözleşmesi: Essential alanı "yes" (gerçekten
+            # Essential) olabileceği gibi BOŞ da olabilir - ya da (FAZ 14
+            # DÜZELTMESİ: Faz 13'ün Debian 13/Ubuntu 26.04'te canlı
+            # doğruladığı gibi, ör. "apt"/"libc6" paketlerinde) AÇIKÇA
+            # "no" olarak da yazılabilir; Faz 5'in "no diye bir değer
+            # hiç yazılmaz" varsayımı yanlıştı. Bu, aşağıdaki mantığı HİÇ
+            # BOZMUYOR: sütun MEVCUTSA (len(parts) > 6) "yes" dışındaki
+            # HER değer (boş VE "no" dahil) güvenle False'a eşlenir -
+            # "bilinmiyor" değil, dpkg'nin kendi "Essential değil"
+            # ifadesidir. Sütun satırda HİÇ yoksa (beklenmedik şekilde
+            # kısa/bozuk bir satır) None - gerçekten bilinmiyor.
+            essential = parts[6].strip() == "yes" if len(parts) > 6 else None
+            priority = parts[7].strip() if len(parts) > 7 else ""
             packages.append(Package(
                 id=display_id,
                 name=display_id,
@@ -90,6 +108,8 @@ class AptBackend(Backend):
                 publisher=maintainer,
                 install_date=true_install_dates.get(name) or self._install_date(name),
                 install_reason=install_reason,
+                essential=essential,
+                priority=priority,
             ))
         return packages
 

@@ -14,6 +14,7 @@ karşı canlı doğrulanmadı.
     PYTHONPATH=src python3 -m unittest discover -s tests -v
 """
 
+import io
 import os
 import sys
 import tempfile
@@ -219,6 +220,161 @@ class ExistingBehaviorRegressionTests(PortageTestBase):
 
     def test_needs_root_is_true(self):
         self.assertTrue(PortageBackend.needs_root)
+
+
+class CustomRootVdbPathTests(PortageTestBase):
+    """Madde F: ROOT ortam değişkeni özel bir konum gösteriyorsa, sabit
+    /var/db/pkg yerine o konum taranmalı - aksi halde ya hiç paket
+    bulunamaz, ya da (daha kötü) gerçek root'taki İLGİSİZ bir
+    /var/db/pkg taranıp yanlış sonuç verilir."""
+
+    def _clear_root_and_eprefix(self):
+        os.environ.pop("ROOT", None)
+        os.environ.pop("EPREFIX", None)
+
+    def test_unset_root_uses_the_ordinary_path(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            self._clear_root_and_eprefix()
+            self.assertEqual(PortageBackend._vdb_root(), "/var/db/pkg")
+
+    def test_root_slash_behaves_like_unset(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            self._clear_root_and_eprefix()
+            os.environ["ROOT"] = "/"
+            self.assertEqual(PortageBackend._vdb_root(), "/var/db/pkg")
+
+    def test_custom_root_is_prefixed_onto_the_vdb_path(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            self._clear_root_and_eprefix()
+            os.environ["ROOT"] = "/mnt/gentoo"
+            self.assertEqual(
+                PortageBackend._vdb_root(), "/mnt/gentoo/var/db/pkg"
+            )
+
+    def test_trailing_slash_in_root_does_not_produce_a_double_slash(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            self._clear_root_and_eprefix()
+            os.environ["ROOT"] = "/mnt/gentoo/"
+            self.assertEqual(
+                PortageBackend._vdb_root(), "/mnt/gentoo/var/db/pkg"
+            )
+
+    def test_list_packages_scans_the_custom_root_vdb_not_the_real_one(self):
+        p1 = self._make_pkg_dir("app-editors", "vim-9.1.0", slot="0")
+
+        def fake_run(argv, timeout=None):
+            if argv[:2] == ["sh", "-c"] and "/mnt/gentoo/var/db/pkg" in argv[2]:
+                return mock.Mock(returncode=0, stdout=p1 + "\n")
+            # Gerçek /var/db/pkg (ya da başka herhangi bir yol) hiç
+            # taranmamalı - tarandıysa bu, yanlış bir konumdan veri
+            # okunduğu anlamına gelir.
+            return mock.Mock(returncode=1, stdout="")
+
+        backend = PortageBackend()
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch(
+            "bulkuninstaller.backends.portage.host.run",
+            side_effect=fake_run,
+        ):
+            self._clear_root_and_eprefix()
+            os.environ["ROOT"] = "/mnt/gentoo"
+            packages = backend.list_packages()
+        self.assertEqual([pkg.id for pkg in packages], ["app-editors/vim"])
+
+
+class GentooPrefixEprefixVdbPathTests(PortageTestBase):
+    """Madde B7 (takip): Gentoo Prefix kurulumlarında (emerge'in KENDİSİ
+    de dahil her şeyin kullanıcının ev dizini altında yaşadığı, sistem
+    "/" dışındaki kurulumlar) ROOT değil EPREFIX belirleyici - Portage'ın
+    kendi EROOT tanımı normalize_path(ROOT + EPREFIX)'tir. Sadece ROOT'u
+    desteklemek Prefix-ONLY (ROOT ayarsız) kurulumları kaçırırdı."""
+
+    def _clear_root_and_eprefix(self):
+        os.environ.pop("ROOT", None)
+        os.environ.pop("EPREFIX", None)
+
+    def test_eprefix_alone_is_prefixed_onto_the_vdb_path(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            self._clear_root_and_eprefix()
+            os.environ["EPREFIX"] = "/home/user/gentoo"
+            self.assertEqual(
+                PortageBackend._vdb_root(), "/home/user/gentoo/var/db/pkg"
+            )
+
+    def test_root_and_eprefix_together_are_combined_like_eroot(self):
+        # Portage'in kendi EROOT = normalize_path(ROOT + EPREFIX) tanimi.
+        with mock.patch.dict(os.environ, {}, clear=False):
+            self._clear_root_and_eprefix()
+            os.environ["ROOT"] = "/mnt/stage"
+            os.environ["EPREFIX"] = "/opt/gentoo-prefix"
+            self.assertEqual(
+                PortageBackend._vdb_root(),
+                "/mnt/stage/opt/gentoo-prefix/var/db/pkg",
+            )
+
+    def test_eprefix_slash_behaves_like_unset(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            self._clear_root_and_eprefix()
+            os.environ["EPREFIX"] = "/"
+            self.assertEqual(PortageBackend._vdb_root(), "/var/db/pkg")
+
+    def test_list_packages_scans_the_eprefix_vdb_not_the_real_system_one(self):
+        p1 = self._make_pkg_dir("app-editors", "vim-9.1.0", slot="0")
+
+        def fake_run(argv, timeout=None):
+            if (
+                argv[:2] == ["sh", "-c"]
+                and "/home/user/gentoo/var/db/pkg" in argv[2]
+            ):
+                return mock.Mock(returncode=0, stdout=p1 + "\n")
+            return mock.Mock(returncode=1, stdout="")
+
+        backend = PortageBackend()
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch(
+            "bulkuninstaller.backends.portage.host.run",
+            side_effect=fake_run,
+        ):
+            self._clear_root_and_eprefix()
+            os.environ["EPREFIX"] = "/home/user/gentoo"
+            packages = backend.list_packages()
+        self.assertEqual([pkg.id for pkg in packages], ["app-editors/vim"])
+
+
+class MissingVdbDirectoryIsReportedTests(PortageTestBase):
+    """VDB dizini hiç yoksa (ROOT yanlış/çözümlenemeyen bir yer
+    gösteriyor olabilir), bu sessizce '0 paket' gibi gösterilmemeli -
+    stderr'e açık bir uyarı basılmalı."""
+
+    def test_missing_vdb_directory_prints_a_diagnostic_to_stderr(self):
+        def fake_run(argv, timeout=None):
+            return mock.Mock(returncode=1, stdout="")  # ls VE [ -d ] başarısız
+
+        backend = PortageBackend()
+        with mock.patch(
+            "bulkuninstaller.backends.portage.host.run", side_effect=fake_run
+        ):
+            buf = io.StringIO()
+            with mock.patch("sys.stderr", buf):
+                packages = backend.list_packages()
+        self.assertEqual(packages, [])
+        self.assertIn("/var/db/pkg", buf.getvalue())
+
+    def test_genuinely_empty_vdb_does_not_print_a_diagnostic(self):
+        # Dizin VAR ama boş (sıradan, paketsiz bir Gentoo sistemi) -
+        # bu normal bir durum, uyarı basılmamalı.
+        def fake_run(argv, timeout=None):
+            if argv[:2] == ["sh", "-c"] and argv[2].startswith("[ -d"):
+                return mock.Mock(returncode=0, stdout="")  # dizin var
+            return mock.Mock(returncode=1, stdout="")  # ama ls eşleşme bulamadı
+
+        backend = PortageBackend()
+        with mock.patch(
+            "bulkuninstaller.backends.portage.host.run", side_effect=fake_run
+        ):
+            buf = io.StringIO()
+            with mock.patch("sys.stderr", buf):
+                packages = backend.list_packages()
+        self.assertEqual(packages, [])
+        self.assertEqual(buf.getvalue(), "")
 
 
 if __name__ == "__main__":

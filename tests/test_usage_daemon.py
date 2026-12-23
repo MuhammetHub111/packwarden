@@ -51,7 +51,7 @@ class LoadPackagesTests(unittest.TestCase):
             return_value=[regular_backend],
         ), mock.patch(
             "bulkuninstaller.usage_daemon.build_maps",
-            return_value=({}, {"launcher": "map"}, {}),
+            return_value=({}, {"launcher": "map"}, {}, {}),
         ):
             packages, launcher_map = usage_daemon._load_packages()
         self.assertEqual(packages, ["game-a", "game-b", "pkg-a"])
@@ -67,7 +67,7 @@ class LoadPackagesTests(unittest.TestCase):
             return_value=[broken, healthy],
         ), mock.patch(
             "bulkuninstaller.usage_daemon.build_maps",
-            return_value=({}, {}, {}),
+            return_value=({}, {}, {}, {}),
         ):
             packages, _launcher_map = usage_daemon._load_packages()
         self.assertEqual(packages, ["pkg-a"])

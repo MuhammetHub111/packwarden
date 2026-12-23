@@ -24,6 +24,7 @@ devasa bir tuvale çizmek yerine gerçek anlamda sadece görünen aralık
 
 import bisect
 import os
+import sys
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -504,7 +505,7 @@ class PackageTableArea(Gtk.DrawingArea, Gtk.Scrollable):
     # ---------------- Sıralama + satır düzeni ----------------
 
     def _rebuild(self):
-        items = sorted(self._raw_items, key=lambda it: it.pkg.name.lower())
+        items = sorted(self._raw_items, key=self._safe_name_sort_key)
         col = self._column_sort_col()
         if col and col.sort_key:
             items = sorted(items, key=col.sort_key, reverse=self._sort_desc)
@@ -519,6 +520,32 @@ class PackageTableArea(Gtk.DrawingArea, Gtk.Scrollable):
         self.queue_draw()
         if self.on_selection_changed:
             self.on_selection_changed()
+
+    @staticmethod
+    def _safe_name_sort_key(item):
+        """Alfabetik temel sıralama anahtarı — pkg.name HER ZAMAN str
+        olmalı (bkz. Package.__post_init__, backends/base.py), ama
+        kurulumdan SONRA elle değiştirilebildiği için (ör. window.py'nin
+        pkg.license'ı sonradan değiştiren _fetch_snap_licenses()'iyle aynı
+        desen) burada İKİNCİ bir savunma katmanı olarak da kontrol
+        ediliyor — tek bozuk paket, sağlıklı paketlerin TAMAMININ
+        görünmez kalmasına ASLA yol açmamalı (gerçek bir kullanıcı
+        raporunda tam olarak bu olmuştu).
+
+        Sağlıklı paketler için ikinci bileşen (name.lower()) ESKİSİYLE
+        BİREBİR AYNI — aralarındaki göreli sıra hiç değişmiyor; bozuk
+        olanlar (ilk bileşen 1 > 0) listenin SONUNA, kendi aralarında
+        orijinal sırayla (sorted() kararlı/stable olduğu için) toplanır."""
+        name = item.pkg.name
+        if isinstance(name, str):
+            return (0, name.lower())
+        print(
+            f"PackWarden: pkg.id={getattr(item.pkg, 'id', '?')!r} için "
+            f"beklenmeyen ad türü ({name!r}) — bu paket listenin sonuna "
+            f"atılıyor, diğer paketler etkilenmedi.",
+            file=sys.stderr,
+        )
+        return (1, "")
 
     def _column_sort_col(self) -> Column | None:
         if self._sort_column_id is None:

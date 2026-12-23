@@ -21,6 +21,18 @@ class Package:
     install_path: str = ""  # yalnızca TEK bir kök dizine kurulan kaynaklarda dolu
     install_reason: str = ""  # "explicit" | "dependency" | "" (bilinmiyor)
     required_by: int | None = None  # bu pakete bağımlı paket sayısı, biliniyorsa
+    # dpkg'nin KENDİ "Essential" alanı (bkz. criticality.py:
+    # AptEssentialProvider) - yalnızca apt dolduruyor. None = bu
+    # backend hiç bilmiyor/sormuyor; True/False = apt SORDU ve kesin
+    # cevap aldı (dpkg-query boş döndürse bile bu "bilinmiyor" değil,
+    # "Essential alanı yok" = False'tur - dpkg'nin kendi sözleşmesi).
+    essential: bool | None = None
+    # dpkg'nin "Priority" alanı (required/important/standard/optional/
+    # extra) - yalnızca BİLGİ amaçlı taşınır, hiçbir sınıflandırma
+    # kararında KULLANILMIYOR (bkz. criticality.py'deki Faz 5 araştırma
+    # notu - "important"/"standard" CRITICAL anlamına gelmiyor,
+    # "required" zaten Essential ile örtüşüyor).
+    priority: str = ""
     license: str = ""
     category: str = ""  # .desktop dosyasının Categories alanından, Türkçeleştirilmiş
     icon_path: str = ""  # absolute path to a real icon/cover, if the backend has one

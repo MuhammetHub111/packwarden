@@ -11,16 +11,16 @@
   <description>
     <p>
       PackWarden lists every application installed on your system, from
-      pacman, APT, DNF and Flatpak, in a single window, and lets you
-      select and remove them in bulk. It works the same on every
-      distribution. Experienced users get one fast tool instead of
-      separate package manager and cleanup commands. If you are coming
-      from Windows, it is the Bulk Crap Uninstaller you have been
-      missing.
+      pacman, APT, DNF, Zypper, APK, XBPS, Portage, Nix, Flatpak, Snap
+      and AppImage, in a single window, and lets you select and remove
+      them in bulk. It works the same on every distribution. Experienced
+      users get one fast tool instead of separate package manager and
+      cleanup commands. If you are coming from Windows, it is the Bulk
+      Crap Uninstaller you have been missing.
     </p>
     <p>Features:</p>
     <ul>
-      <li>One list for all package managers: pacman, APT, DNF, Flatpak</li>
+      <li>One list for every package manager: pacman, APT, DNF, Zypper, APK, XBPS, Portage, Nix, Flatpak, Snap and AppImage</li>
       <li>Also manages Windows apps installed through Wine, and game libraries from Steam, Heroic (Epic, GOG, Amazon) and Lutris</li>
       <li>Shows leftover settings, caches and data before removal, with a backup saved first</li>
       <li>Flags apps you haven't used in a while, so you can clean up what you no longer need</li>
@@ -61,6 +61,32 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.16.1" date="2026-12-23">
+      <description>
+        <p>
+          Makes critical-package protection safer and more accurate across
+          distributions, alongside several reliability fixes for package
+          managers, games and AppImages.
+        </p>
+        <p>New:</p>
+        <ul>
+          <li>The warning shown when removing a package vital to your system now explains the risks in more detail — your computer failing to start properly, your graphical desktop or display breaking, your network connection dropping, or general system instability. The "Remove anyway" button, which was previously always clickable, now stays disabled until you explicitly check a confirmation box.</li>
+          <li>Some packages aren't always critical — only in certain configurations (kernel headers needed for certain drivers, NVIDIA's Prime GPU-switching tool, or a few Arch/CachyOS maintenance packages). These now get a separate, non-blocking notice in the removal list instead of being silently ignored or treated as fully critical.</li>
+          <li>Critical-package detection, which previously worked reliably mainly on Arch-based systems, now also correctly recognizes key system packages on Debian, Ubuntu, Fedora, openSUSE, Alpine and Gentoo, while no longer mistakenly flagging a few harmless helper tools (such as NVIDIA's settings panel or GRUB's configuration GUI) as critical just because their name starts with a protected prefix.</li>
+        </ul>
+        <p>Fixed:</p>
+        <ul>
+          <li>A failed backup of a single file or folder before removal could silently leave its entire containing folder unprotected, while that folder was still deleted as if the backup had succeeded.</li>
+          <li>Opening Properties for a Snap app whose license hadn't been looked up yet froze the whole window for a few seconds.</li>
+          <li>GOG's installed-games record (read by Heroic) is now written more safely, so an interruption during that write can no longer corrupt the file.</li>
+          <li>A Steam game's install path, shown in the Location column, is now checked against the expected Steam library folder.</li>
+          <li>Launching some packages could occasionally open the wrong application, or nothing at all, when a Flatpak export and a native package shared the same name. PackWarden now prefers the package manager's own verified file path when one is available.</li>
+          <li>The AppStream description and the installed desktop file now correctly list all the package managers PackWarden supports.</li>
+          <li>AppImage files kept in a Desktop or Downloads folder with a non-English, non-Turkish name (for example, on a German-language system) could go undetected. PackWarden now also checks your system's actual, localized folder names.</li>
+          <li>On Gentoo Prefix installations, or any Portage setup using a custom ROOT, PackWarden's package list could appear completely empty with no explanation. It now checks the correct location for these setups, and shows a clear message if one still can't be found.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.16.0" date="2026-12-12">
       <description>
         <p>
@@ -86,11 +112,17 @@
           <li>The silent auto-update check performed at startup didn't re-verify the install type before running, and could in rare cases silently attempt to create an unrelated data directory belonging to a different install type.</li>
           <li>Writing settings to disk used a plain, non-atomic write; an interruption partway through could leave the settings file corrupted. Settings are now written to a temporary file and renamed into place only once the write is confirmed complete.</li>
           <li>The update downloader's network connection and the self-install backend's version-file read weren't always closed after use.</li>
+          <li>A package with an unexpected or missing name from any source could make the entire main package list render empty, even though the status bar still showed the correct count. The same kind of unexpected value in a Wine program's version or publisher field could also crash sorting by those columns.</li>
+          <li>If a single file or folder couldn't be backed up before removal, the backup for its entire containing directory — not just that one item — silently failed, yet the directory was still deleted as if the backup had succeeded.</li>
           <li>A Wine program whose registry entry stored its install location, icon path, or uninstall command in an unexpected format could make the Wine scan, or an entire batch removal, fail outright and hide every other Wine program along with it.</li>
           <li>install.sh only checked for GTK4 and libadwaita before installing; on some distributions (seen on Kubuntu) the separate GI-Cairo bridge package (python3-gi-cairo on Debian/Ubuntu) could be missing even though those checks passed, leaving the main package list silently blank with no error. The dependency check now also verifies that GI-Cairo actually works and names the missing package per distribution if it doesn't.</li>
+          <li>Opening Properties for a Snap app whose license hadn't been looked up yet froze the whole window for up to several seconds while it queried the Snap store on the main thread.</li>
           <li>Re-running install.sh to reinstall or update deleted the current installation before checking whether the new download had actually succeeded; a failed download, truncated archive, or interrupted connection left PackWarden completely uninstalled with no way back. install.sh now downloads and verifies the new version first, replacing the current install only once it's fully ready, and automatically restoring the previous version if anything goes wrong. It also now stops cleanly when interrupted.</li>
           <li>Removing a Lutris or GOG (Heroic) game only checked its install folder against a short list of known-critical directories before deleting it; a corrupted or tampered local record pointing anywhere else, including a different disk, could be deleted without any further check.</li>
+          <li>GOG's installed-games record, read by Heroic, was rewritten in place on every removal; an interruption during that write could corrupt the file and make the entire GOG library disappear from the list on the next scan.</li>
           <li>Heroic's icon cache accepted any URL scheme, including file://, from its own local cache file.</li>
+          <li>A Steam game's install path, shown in the Location column, wasn't checked against the expected Steam library folder and could point outside it if a game's manifest was corrupted.</li>
+          <li>The AppStream description still only mentioned pacman, APT, DNF and Flatpak, and the installed desktop file's wording and categories didn't match the reference copy kept in the repository.</li>
         </ul>
         <p>Security:</p>
         <ul>

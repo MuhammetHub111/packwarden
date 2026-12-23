@@ -41,6 +41,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 
 from .. import host
 from ..backends.base import Backend, Package, RemoveResult, parse_human_size
@@ -122,6 +123,58 @@ def _load_json(path: str):
             return json.load(f)
     except (OSError, ValueError):
         return None
+
+
+def _write_json_atomic(path: str, data) -> None:
+    """`data`'yı `path`'e ATOMİK biçimde yazar - prefs.py:set()'teki
+    aynı desen (aynı dizinde geçici dosya + fsync + os.replace).
+
+    Eskiden GOG'un installed.json'ı doğrudan `open(path,"w")` ile
+    üzerine yazılıyordu - işlem (süreç öldürülür/güç kesilir) yazma
+    SIRASINDA kesilirse dosya yarım/bozuk kalır, bir SONRAKİ taramada
+    TÜM GOG kütüphanesi (yalnızca o anda kaldırılan oyun değil) sessizce
+    kaybolur (list_packages() `isinstance(data, dict)` değilse `[]`
+    döner). `os.replace` TEK bir sistem çağrısı olduğu için ya hiç
+    olmamış ya da TAMAMEN olmuş gibi görünür - yarım dosya durumu
+    imkansız hale gelir; herhangi bir adım (yazma/flush/fsync)
+    başarısız olursa ESKİ installed.json'a HİÇ dokunulmamış olur."""
+    directory = os.path.dirname(path)
+    tmp_fd = None
+    tmp_path = None
+    try:
+        tmp_fd, tmp_path = tempfile.mkstemp(prefix="installed.json.", dir=directory)
+        try:
+            mode = os.stat(path).st_mode & 0o777
+            os.chmod(tmp_path, mode)
+        except OSError:
+            pass  # eski dosya yoksa/okunamazsa mktemp'in varsayılan izni kalır
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
+            tmp_fd = None  # fdopen artık fd'nin sahibi - çift kapatma olmasın
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+        tmp_path = None
+    except (OSError, TypeError, ValueError) as exc:
+        # Oyun klasörü zaten silinmiş olabilir; kayıt temizliği ikincil
+        # bir adım - ama ESKİ installed.json (yukarıdaki os.replace'e
+        # hiç ulaşılmadığı için) bozulmadan, aynen kalır.
+        print(
+            f"PackWarden: {path} güncellenemedi ({exc}) - önceki içerik "
+            f"korunuyor.",
+            file=sys.stderr,
+        )
+    finally:
+        if tmp_path is not None:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        if tmp_fd is not None:
+            try:
+                os.close(tmp_fd)
+            except OSError:
+                pass
 
 
 def _approx_last_used(install_path: str) -> float | None:
@@ -848,8 +901,7 @@ class HeroicGogBackend(Backend):
                 messages.append(f"{pkg_id}: gog_store/installed.json'da bulunamadı")
 
             data["installed"] = remaining
-            with open(info_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
+            _write_json_atomic(info_path, data)
 
         for pkg_id in unresolved:
             failed.append(pkg_id)
